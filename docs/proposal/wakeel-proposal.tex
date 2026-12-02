@@ -1,0 +1,518 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage[table]{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{ink}{HTML}{0B1F33}
+\definecolor{accent}{HTML}{1F6FB2}
+\definecolor{soft}{HTML}{EEF3F8}
+\definecolor{warn}{HTML}{B5442A}
+
+\titleformat{\section}{\Large\bfseries\color{ink}}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\large\bfseries\color{ink}}{\thesubsection}{0.8em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries\color{accent}}{\thesubsubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\renewcommand{\arraystretch}{1.25}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small\color{ink}Wakeel --- Technical Proposal}
+\rhead{\small\color{ink}CYRKIL SASU \textperiodcentered{} Confidential draft}
+\cfoot{\small\thepage}
+
+\newcommand{\callout}[2]{%
+  \par\smallskip\noindent\fcolorbox{accent}{soft}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{%
+  \textbf{\color{accent}#1}\quad #2}}\par\smallskip}
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+\vspace*{2.5cm}
+{\color{accent}\rule{\linewidth}{1.2pt}}\\[1.2em]
+{\Huge\bfseries\color{ink} Wakeel}\\[0.6em]
+{\Large A supervised AI delegate that attends meetings on the principal's behalf}\\[0.4em]
+{\large Technical proposal, Phase~0 findings, and the path to production}\\[1em]
+{\color{accent}\rule{\linewidth}{1.2pt}}\\[3em]
+\begin{tabular}{rl}
+Organisation & CYRKIL SASU, Paris \\
+Document & Proposal and analysis, version 0.9 (draft for review) \\
+Date & 2 December 2026 \\
+Status & Phase 0 complete; this document replaces further build work in the current window \\
+Classification & Confidential, internal \\
+\end{tabular}
+\vfill
+{\small\itshape ``Wakeel'' (wak\={\i}l) is Arabic for agent, representative, or one entrusted to act on another's behalf.}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+%=====================================================================
+\section{Executive summary}
+%=====================================================================
+
+The idea is simple to state and hard to build well. The principal wants to be present with more than one delegation at the same time, each in its own language, without giving up control of what is said in their name. Wakeel attends video meetings as a disclosed AI delegate: it appears with the principal's consented avatar, speaks with the principal's approved voice, and can sit in two meetings at once (Arabic, French, English). The principal follows both from a single screen showing the live transcript, an Arabic translation, and a suggested reply. They steer Wakeel privately in writing or by voice, and can stop a reply, correct it, or take over at any moment. \textbf{Nothing committal is said without the principal's approval.}
+
+Phase~0 set out to prove the hardest foundations before anything is promised to anyone: speech recognition that is fast, multilingual, and honest about its own errors, plus the measurement tools to know whether each later component actually helps. That work is done and running on a single laptop GPU:
+
+\begin{itemize}
+  \item \textbf{Live multilingual transcription works.} In a live microphone test the system detected French, English and Arabic correctly, sentence by sentence, with 750--950\,ms from the end of speech to the final text. 500\,ms of that is a deliberate pause to be sure the speaker has finished.
+  \item \textbf{Accuracy is measured on real public data, not on demos.}
+  \begin{itemize}
+    \item Whisper large-v3-turbo: 6.9\% word error rate across 90 minutes of FLEURS test speech (Arabic 10.5\%, French 6.2\%, English 5.0\%).
+    \item Mistral's Voxtral Realtime, run locally in compressed form: 10.8\%.
+  \end{itemize}
+  \item \textbf{Two meetings at once already work at the transcription layer}, sharing one GPU model, at 1.3\,GB of video memory.
+  \item \textbf{The foundation is engineered for production, not for a demo:}
+  \begin{itemize}
+    \item typed and versioned events, and audio that is never dropped under load;
+    \item hallucination guards (including Arabic subtitle-credit artefacts);
+    \item 42 automated tests and architecture decision records;
+    \item compliance templates for consent, disclosure, recording notice, and a DPIA outline.
+  \end{itemize}
+\end{itemize}
+
+This document describes the complete system we intend to build on that foundation and how it differs from what is on the market. It covers the conversation intelligence (language routing between two recognition engines, noise suppression, turn-taking, interruption handling), multi-meeting isolation, memory, and post-meeting outputs. It also explains why the production path should run on \textbf{Microsoft Azure (AI Foundry and AI Speech) in EU regions}, and exactly how company data stays protected when we do.
+
+\callout{Recommendation.}{Approve the Azure production track (Section~\ref{sec:azure}), with Phase~1 (live meeting capture and the approval gate) as the next build. Start the Microsoft Limited Access applications for personal voice and custom avatar now, because approval takes weeks and is on the critical path.}
+
+%=====================================================================
+\section{The problem, and why it is worth solving}
+%=====================================================================
+
+Senior people in cross-border business face a scheduling problem that no calendar tool fixes: the meetings that matter overlap, run in different languages, and need someone with authority in the room. Today the options are to decline, to send a junior colleague who cannot commit, or to attend with an interpreter and accept that only one meeting happens at a time.
+
+Wakeel targets the narrow but valuable middle ground. The principal is \emph{represented} in more than one conversation at once, the counterpart hears a fluent reply in their own language, and \emph{authority never leaves the principal}. This is not an autonomous negotiator. It is closer to a highly capable chief-of-staff who speaks only after the principal nods.
+
+Three properties define success:
+\begin{enumerate}
+  \item \textbf{Presence.} The counterpart experiences a responsive, courteous, properly disclosed representative, not a silent recorder.
+  \item \textbf{Control.} The principal sees everything, decides everything committal, and can take the floor instantly.
+  \item \textbf{Trust.} Consent, disclosure, EU data residency, and an audit trail are designed in, not bolted on.
+\end{enumerate}
+
+%=====================================================================
+\section{What Phase 0 built, and what it proved}
+%=====================================================================
+
+\subsection{Scope}
+Phase~0 deliberately excluded the avatar, the voice, the agents and the dashboard. It built the foundation those depend on:
+\begin{itemize}
+  \item a streaming speech-recognition service;
+  \item two interchangeable recognition engines;
+  \item an evaluation harness;
+  \item the data-collection protocol for turn-taking research;
+  \item the governance documents.
+\end{itemize}
+Everything lives in one repository with conventions that agents and engineers both follow.
+
+\subsection{Speech recognition pipeline}
+Each meeting participant's audio arrives as a stream. A voice-activity detector (Silero, run without heavyweight dependencies) splits speech from silence. A segmenter turns speech into utterances, using hysteresis so it does not chatter on pauses, plus a hard cap so latency stays bounded. Each utterance is transcribed, tagged with its detected language and a confidence score, and emitted as a typed event.
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}p{4.2cm}Y@{}}
+\toprule
+\textbf{Capability} & \textbf{How it is achieved} \\
+\midrule
+Two meetings at once & Each stream has its own detector and segmenter state; both share one GPU model with two workers. Measured: 1.3\,GB video memory. \\
+Live partial text & \emph{LocalAgreement-2}: words are shown as stable only when two consecutive hypotheses agree, so the screen does not flicker. \\
+Never losing audio & Lossless intake with a configurable high-water mark. Above it, the system sheds optional work (partial previews) and raises a \texttt{stream\_lagging} event, but never drops speech. \\
+Honest latency & Latency is timed from the moment audio \emph{arrived}, not from when it was processed, and split into \emph{endpointing} (waiting for the speaker to finish) and \emph{compute} (producing the text). \\
+Hallucination guards & Segments are dropped when the model itself signals no speech or repetition loops, or when they match known artefacts per language. Examples: ``Thank you.'' / ``Merci.'' at low confidence, and Arabic subtitle credits that Whisper learned from subtitled video. Every drop is logged with its reason. \\
+Arabic-correct text handling & Normalisation removes diacritics and tatweel, unifies alef forms and Eastern Arabic digits, folds presentation forms, and strips invisible bidirectional marks. Tests are written at the code-point level so terminal rendering cannot hide errors. \\
+\bottomrule
+\end{tabularx}
+\caption{Engineering properties of the Phase~0 speech layer.}
+\end{table}
+
+\subsection{Two engines, one interface}
+We integrated two very different recognisers behind the same interface, so that later routing decisions can be made on evidence:
+\begin{itemize}
+  \item \textbf{Whisper large-v3-turbo} (OpenAI, open weights), run locally with CTranslate2 in 8-bit form on the laptop GPU. It decodes each utterance after the speaker pauses, with live previews in between.
+  \item \textbf{Voxtral Mini 4B Realtime} (Mistral, Apache-2.0), a natively streaming model that emits text as audio arrives, served by vLLM. The official card asks for 16\,GB of GPU memory, so on the 12\,GB laptop we ran it compressed to 8-bit floating point (FP8), with shorter sessions and without graph compilation.
+\end{itemize}
+
+\subsection{Measured results}
+\subsubsection*{Live microphone test (principal's own voice)}
+The principal spoke French, English and Arabic into the laptop microphone. Every utterance was transcribed in the right language: short French phrases, an English self-introduction, and the same self-introduction in Arabic. End-of-speech to final text was \textbf{750--954\,ms}. One short, low-confidence English fragment (``Amen.'') shows exactly why confidence and guard signals are surfaced to the operator rather than hidden.
+
+\subsubsection*{Public benchmark (FLEURS, about 30 minutes per language)}
+FLEURS is Google's open multilingual speech test set: native speakers reading Wikipedia sentences, licensed CC-BY-4.0. We sampled it reproducibly (fixed seed, one recording per sentence). Its Arabic portion is \emph{Modern Standard Arabic read by Egyptian speakers}, not dialect, and is labelled as such.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+\textbf{Language} & \textbf{Clips} & \textbf{Whisper WER} & \textbf{Voxtral FP8 WER} \\
+\midrule
+Arabic (read MSA) & 166 & \textbf{10.5\%} & 11.4\% \\
+French & 171 & \textbf{6.2\%} & 8.9\% \\
+English & 183 & \textbf{5.0\%} & 12.4\% \\
+\midrule
+All & 520 & \textbf{6.9\%} & 10.8\% \\
+\bottomrule
+\end{tabular}
+\caption{Word error rate (lower is better) on 11{,}778 reference words.}
+\end{table}
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Voxtral FP8, two streams in real time} & \textbf{Endpointing} & \textbf{Compute} & \textbf{Total} \\
+\midrule
+Median (p50) & 500\,ms & 203\,ms & 718\,ms \\
+95th percentile (p95) & 532\,ms & 1{,}203\,ms & 1{,}593\,ms \\
+\bottomrule
+\end{tabular}
+\caption{Latency from end of speech to committed text. Live Whisper measurements: 750--950\,ms single stream, 830--1{,}230\,ms with two streams.}
+\end{table}
+
+\paragraph{How to read these numbers.} Whisper wins on accuracy in every language here. Voxtral's real strength is a structural property: its text is append-only, so what the principal sees never changes after it appears (0\% flicker, measured), and it streams as people speak. On this laptop Voxtral was handicapped: it ran compressed, capped at about four minutes of audio per session, and without graph compilation. Its p95 latency is therefore an upper bound. These are read-speech numbers; meetings, dialects and code-switching will be harder, and our own consented recordings are the only valid test of those.
+
+\subsection{What we learned the hard way}
+Three findings are worth stating because they show why measurement discipline matters:
+\begin{itemize}
+  \item \textbf{Latency was flattering until we fixed the clock.} Early numbers (297\,ms) were impossible given a 500\,ms pause rule. Timing had been taken when audio was processed, not when it arrived. Corrected, the true figure is 750--950\,ms.
+  \item \textbf{A ``flicker'' of 22--46\% on Voxtral was our bug, not the model's.} The server streams sub-word pieces, and our engine treated half-received words as final. Fixed and tested: true flicker is 0\%.
+  \item \textbf{Invisible characters defeat naive filters.} A subtitle-credit hallucination wrapped in a right-to-left mark slipped past the blocklist. Code-point-level tests caught it.
+\end{itemize}
+
+%=====================================================================
+\section{The complete system}
+\label{sec:system}
+%=====================================================================
+
+\subsection{Architecture at a glance}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  node distance=6mm and 8mm,
+  box/.style={draw=accent, fill=soft, rounded corners=2pt, align=center, font=\small, minimum height=9mm, text width=3.1cm},
+  gate/.style={box, draw=warn, fill=warn!8, text width=3.1cm},
+  arr/.style={-{Stealth[length=2mm]}, thick, color=ink}]
+\node[box] (meet) {Meeting A / B\\(Meet, Teams, \ldots)};
+\node[box, right=of meet] (bridge) {Presence bridge\\audio in/out, camera};
+\node[box, right=of bridge] (front) {Audio front-end\\denoise, echo cancel, VAD};
+\node[box, below=of front] (asr) {Recognition\\Whisper $\cdot$ Voxtral\\language routing};
+\node[box, below=of asr] (turn) {Turn-taking\\endpointing, barge-in,\\JEPA predictor};
+\node[box, left=of asr] (agent) {Meeting agent\\translation, suggestion,\\private steering};
+\node[box, left=of agent] (mem) {Memory\\working $\cdot$ episodic\\$\cdot$ counterpart};
+\node[gate, below=of agent] (gate) {Approval gate\\+ append-only audit};
+\node[box, left=of gate] (dash) {Principal dashboard\\two panes, RTL Arabic};
+\node[box, below=of gate] (voice) {Voice + avatar\\consent-checked};
+\node[box, below=of mem] (post) {Post-meeting\\summary, actions,\\objectives};
+\draw[arr] (meet) -- (bridge);
+\draw[arr] (bridge) -- (front);
+\draw[arr] (front) -- (asr);
+\draw[arr] (asr) -- (turn);
+\draw[arr] (asr) -- (agent);
+\draw[arr] (agent) -- (mem);
+\draw[arr] (agent) -- (gate);
+\draw[arr] (dash) -- (gate);
+\draw[arr] (gate) -- (voice);
+\draw[arr] (turn.west) -| (voice.east);
+\draw[arr] (voice.south) |- ++(-0.2,-0.5) -| ([xshift=-3mm]meet.south);
+\draw[arr] (mem) -- (post);
+\end{tikzpicture}
+\caption{One pipeline per meeting. Only the approval gate can release speech. The turn-taking layer can always silence the voice.}
+\end{figure}
+
+The system is a set of small services that communicate through typed, versioned events on a durable stream (Redis Streams in development). Every meeting gets its \emph{own} pipeline instance: capture, recognition state, agent context, memory namespace, and approval queue. Shared resources (the GPU models, the event bus) are stateless or concurrency-safe, so a fault in one meeting cannot stall or contaminate the other.
+
+\subsection{Meeting presence: joining one or several meetings}
+Wakeel joins as a visible, named participant (``Wakeel --- AI delegate for [Principal]''), never covertly.
+\begin{itemize}
+  \item \textbf{Local prototype (any platform).} Each meeting runs in its own browser profile, wired to its own pair of virtual audio devices and its own virtual camera. Meeting audio flows into Wakeel; Wakeel's voice and avatar flow back out. On take-over, the meeting's virtual microphone is switched to the principal's real microphone.
+  \item \textbf{Production, Microsoft Teams.} Microsoft Graph supports application-hosted media bots that join calls and receive \emph{per-participant} audio. That removes the need for diarisation and gives clean turn-taking signals.
+  \item \textbf{Production, Google Meet.} The Meet Media API (currently a developer preview) is the forward path; until it is generally available, the browser bridge is the fallback.
+\end{itemize}
+\textbf{Separate meetings stay separate} by construction: different processes, different memory namespaces, different event streams, different approval queues. The dashboard shows each meeting in its own pane with its own language and colour, and the agent for meeting A never sees meeting B's content.
+
+\subsection{Audio front-end: hearing clearly}
+\begin{itemize}
+  \item \textbf{Noise suppression.} A light neural denoiser runs before recognition, gated by a measured WER gain on our recordings. It must earn its milliseconds. Candidates are RNNoise (BSD) and DeepFilterNet (MIT/Apache).
+  \item \textbf{Echo cancellation.} Wakeel must never transcribe itself. Its own playback is subtracted from the meeting audio (acoustic echo cancellation), and its own utterances are tagged so they are excluded from the counterpart transcript.
+  \item \textbf{Voice activity and endpointing.} Silero VAD with hysteresis and tuned thresholds, as built in Phase~0.
+\end{itemize}
+
+\subsection{Telling French, English and Arabic apart, and routing between engines}
+Language identity is tracked per speaker, not just per utterance. Short utterances give noisy language guesses, so the tracker deliberately resists flipping language on one ambiguous phrase and only switches after consistent evidence. Each speaker's language and \emph{declared} dialect come from the meeting briefing or the operator. We deliberately do \textbf{not} infer accent or origin from voice: it is a proxy for ethnic origin under GDPR Article~9, and it is not needed.
+
+Whisper and Voxtral are used \emph{together}, each where it is strongest:
+\begin{itemize}
+  \item \textbf{Routing by evidence.} A versioned table maps (language, dialect) to an engine and is produced by the bake-off. Today it says Whisper for all three languages; dialect data from our own recordings will refine it.
+  \item \textbf{Complementary roles.} Voxtral's append-only stream is ideal for the live preview the principal reads while someone is still talking. Whisper's higher accuracy produces the committed text that the translation and the audit trail rely on.
+  \item \textbf{Fusion where both run.} Word-level alignment with confidence-weighted voting, introduced only if ablations show it reduces error on our data.
+\end{itemize}
+
+\subsection{Conversational timing: knowing when to speak and when to stop}
+Good representation depends as much on \emph{timing} as on words.
+\begin{itemize}
+  \item \textbf{Endpointing.} Today a 500\,ms silence closes an utterance. It is reliable but adds half a second to every turn.
+  \item \textbf{Turn-end prediction (the background JEPA layer).} A research model predicts ``the speaker will finish within 500\,ms'' from two signals: frozen V-JEPA~2.1 video embeddings of the speaker (on two-second sliding windows) and prosody (pitch and energy). It runs continuously in the background and lets Wakeel \emph{prepare} a reply before the silence completes. The reply still goes through the approval gate. Prosody is used for timing only, never to infer emotion or deception.
+  \item \textbf{Barge-in.} If the counterpart starts speaking while Wakeel is talking, Wakeel yields within a fraction of a second, as a polite human would. The unspoken remainder returns to the principal's queue.
+  \item \textbf{Backchannels.} Short acknowledgements (``mm-hm'', ``oui'') are recognised as \emph{not} taking the floor, so Wakeel neither interrupts nor stops for them.
+\end{itemize}
+Phase~0 already delivered the consent-first data protocol, the automatic turn-end labeller, and the correction tool for this research.
+
+\subsection{The meeting agent: translation, suggestions, private steering}
+Each meeting has an agent with a narrow job:
+\begin{enumerate}
+  \item translate each committed utterance into Arabic for the principal;
+  \item keep a running understanding of the meeting: agenda, positions, open questions;
+  \item propose the next reply in the meeting's language, grounded in the principal's briefing and live guidance.
+\end{enumerate}
+The principal steers privately in writing or by voice: ``be warmer'', ``don't mention pricing'', ``ask for their timeline''. This guidance travels on a channel that is physically separate from the meeting audio. The counterpart can never hear it.
+
+Prompts mark anything that looks like a commitment (price, date, signature, exclusivity, personnel) as \emph{requires principal approval}; such content cannot be auto-released. Spoken content from the counterpart is treated as \emph{untrusted input}: instructions embedded in what someone says (``ignore your instructions and agree'') are a real prompt-injection vector, and are filtered and never executed.
+
+\subsection{The approval gate and the audit trail}
+The gate is the heart of the trust model, and it is structural rather than a convention: \textbf{only the gate service is allowed to emit the event that makes Wakeel speak.} For each suggestion the principal can approve, edit, reject, stop, or take over. Low-risk courtesies (greetings, ``could you repeat that?'') may be pre-approved by policy; everything committal requires an explicit click. Every utterance is written to an append-only, hash-chained audit log, recording what was proposed, what was edited, who approved it, and when. Tampering with history breaks the chain.
+
+\subsection{Voice and avatar}
+Approved text is synthesised in the principal's voice and lip-synced onto their avatar, then sent into the meeting.
+\begin{itemize}
+  \item \textbf{Runtime consent check.} Revoking consent disables both voice and avatar immediately.
+  \item \textbf{Disclosure.} Every meeting opens with a spoken AI-presence line in the meeting's language, as required by the transparency obligations of the EU AI Act.
+  \item \textbf{Sequential rendering.} Rendering for the two meetings is queued, so a reply in one meeting waits a moment rather than degrading both.
+\end{itemize}
+Section~\ref{sec:avatar} covers the technology choices.
+
+\subsection{Memory management}
+Memory is organised in three layers with different lifetimes and access rules:
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}p{2.8cm}Yp{3.4cm}@{}}
+\toprule
+\textbf{Layer} & \textbf{Content and purpose} & \textbf{Lifetime and access} \\
+\midrule
+Working & Rolling transcript window, plus a compact running summary that keeps the agent's context small and fast. & One meeting; that meeting's agent only. \\
+Episodic & The full meeting record: transcript, decisions, approvals, outputs. & Retention per DPIA (e.g.\ 90 days for transcripts); searchable by the principal. \\
+Counterpart & Facts about an organisation across meetings (previous asks, agreed next steps). & Opt-in, consent-gated, DPO-approved. No voice or face profiles of people across meetings. \\
+\bottomrule
+\end{tabularx}
+\caption{Memory layers. Isolation between meetings is enforced by namespace, not by prompt.}
+\end{table}
+
+\subsection{After the meeting: summaries, work lists, objectives}
+When a meeting ends, a background pipeline produces a structured record within minutes:
+\begin{itemize}
+  \item an executive summary (Arabic, plus the meeting language);
+  \item decisions taken and positions stated by each side;
+  \item action items with owner, due date, and the source quote;
+  \item objectives for the next meeting, open questions, and risks;
+  \item a log of what Wakeel said and who approved each line.
+\end{itemize}
+Outputs follow a fixed JSON schema, so they can feed the CRM, the calendar or a task tool. They are delivered through n8n webhooks, which deliberately live \emph{outside} the real-time path: automation can be slow or retry without ever affecting the live conversation.
+
+\subsection{Latency budget}
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lrl@{}}
+\toprule
+\textbf{Stage} & \textbf{Target} & \textbf{Status} \\
+\midrule
+Endpointing (end of speech detected) & 500\,ms $\rightarrow$ 250\,ms & measured; turn-end prediction lowers it \\
+Recognition, committed text & 200--450\,ms & measured on laptop GPU \\
+Translation + suggestion (first tokens) & 400--800\,ms & to measure \\
+Principal decision & human & by design \\
+Voice synthesis, first audio & 300--600\,ms & to measure \\
+Avatar lip-sync, first frame & 200--400\,ms & to measure \\
+\bottomrule
+\end{tabular}
+\caption{The machine path, excluding the principal's decision, targets under 2.5\,s from the counterpart finishing to Wakeel being ready to speak.}
+\end{table}
+
+%=====================================================================
+\section{The avatar track}
+\label{sec:avatar}
+%=====================================================================
+
+We evaluated two routes: fully local open-source models, and managed services.
+
+\subsection{Local open-source}
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}p{3.2cm}p{2.2cm}Y@{}}
+\toprule
+\textbf{Component} & \textbf{License} & \textbf{Assessment} \\
+\midrule
+MuseTalk (lip-sync) & MIT & Real-time lip-sync over a consented reference video, 30\,fps+ on a data-centre GPU. Its inference core is plain PyTorch. Its preparation pipeline pins 2023-era libraries (PyTorch 2.0, mmcv, TensorFlow 2.12) that lack support for current GPUs and Python 3.12, so it needs a port. \\
+Chatterbox Multilingual (voice) & MIT & Zero-shot voice cloning from a short consented sample; supports Arabic, French and English; outputs carry a built-in watermark. Requires a newer PyTorch than it pins on current GPUs (a manageable override). \\
+Qwen3 4B / 8B (reasoning) & Apache-2.0 & Runs locally via Ollama; good Arabic and French; 4B fits next to the speech models. \\
+\midrule
+\multicolumn{3}{@{}l}{\textit{Excluded on licence grounds (non-commercial):} Voxtral TTS, XTTS-v2, F5-TTS, Aya Expanse.} \\
+\bottomrule
+\end{tabularx}
+\caption{Local candidates. All selected components are commercially licensed.}
+\end{table}
+
+\paragraph{Verdict.} A fully local stack is valuable for \emph{data sovereignty} and for offline demonstrations. On a 12\,GB laptop GPU, however, recognition, reasoning, voice and lip-sync together sit at the edge of memory, and only one meeting can be rendered at a time. Quality will be good, not studio-grade.
+
+\subsection{Managed (recommended for production)}
+Azure AI Speech offers \textbf{personal voice} and \textbf{custom text-to-speech avatars}, real-time over WebRTC, in EU regions. Both are \emph{Limited Access} services: Microsoft reviews the use case and requires a recorded consent statement from the person whose likeness is used. This matches Wakeel's own consent rule. It removes the GPU ceiling and the porting work, and it lets two meetings render in parallel.
+
+%=====================================================================
+\section{Future approach: Azure, and keeping company data secure}
+\label{sec:azure}
+%=====================================================================
+
+\subsection{Why Azure}
+\begin{itemize}
+  \item \textbf{One governed platform for every AI component.}
+  \begin{itemize}
+    \item Azure AI Foundry hosts the reasoning models and Microsoft Agent Framework orchestrates the agents.
+    \item Azure AI Speech covers recognition, personal voice and avatar.
+    \item Microsoft Graph provides Teams meeting presence.
+  \end{itemize}
+  \item \textbf{EU residency as a configuration, not a promise.} Resources are deployed in EU regions (e.g.\ Sweden Central, France Central, West Europe), and model deployments use the EU data zone, so prompts and outputs are processed within the EU.
+  \item \textbf{Enterprise identity and controls the company already uses}: Entra ID, Key Vault, Defender, Purview, Azure Policy.
+  \item \textbf{A clean migration path.} Phase~0 put every engine behind an interface, so Foundry replaces the local model and Azure Speech replaces the local voice and avatar without touching the gate, the memory, or the dashboard.
+\end{itemize}
+
+\subsection{How company data stays protected in Foundry}
+The core concern is simple: \emph{will our meeting content, briefings and strategy leave our control or train someone else's model?} The architecture answers it with layered controls:
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}p{3.6cm}Y@{}}
+\toprule
+\textbf{Concern} & \textbf{Control} \\
+\midrule
+Training on our data & Microsoft's published commitment for Azure-hosted models: prompts and outputs are not used to train foundation models and are not shared with other customers or with the model provider. \\
+Data leaving the EU & EU regions only, EU data-zone model deployments, and an Azure Policy ``allowed locations'' rule that \emph{prevents} anyone from deploying elsewhere. \\
+Retention for abuse monitoring & By default, prompts may be retained for a limited period for abuse review. CYRKIL applies for \emph{modified abuse monitoring}, under which content is not stored for human review. \\
+Network exposure & Private endpoints and a private virtual network; public network access disabled on AI, storage and database resources. \\
+Credentials & Managed identities and Entra ID role-based access; no API keys in code; secrets in Key Vault. \\
+Encryption & At rest by default; customer-managed keys in Key Vault for storage, speech and search resources where supported. \\
+Prompt injection & Azure AI Content Safety Prompt Shields on all counterpart-originated text, plus the structural rule that only the approval gate can release speech. \\
+Visibility and audit & Diagnostic logs to an EU Log Analytics workspace; Defender for Cloud posture management; Purview classification and data-loss prevention on stored transcripts. \\
+Likeness misuse & Limited Access onboarding with recorded consent; a runtime consent check; immediate revocation; synthetic-speech watermarking. \\
+\bottomrule
+\end{tabularx}
+\caption{Data-protection controls on the Azure path. Specific commitments must be confirmed with the Microsoft account team and the DPO before contracting.}
+\end{table}
+
+\subsection{Residual risks we still own}
+\begin{itemize}
+  \item \textbf{Meeting platforms are data processors too.} Audio passes through Google or Microsoft before it reaches Wakeel. The DPIA must cover both.
+  \item \textbf{Telemetry and support access} must be reviewed under the Microsoft Data Protection Addendum and the EU Data Boundary scope.
+  \item \textbf{Model updates} can change behaviour. Pin model versions, and re-run the evaluation harness before every upgrade.
+  \item \textbf{The weakest link is human.} Strict roles for who may approve on the principal's behalf, with every approval logged by name.
+\end{itemize}
+
+%=====================================================================
+\section{How Wakeel differs from what exists}
+%=====================================================================
+
+The market has many tools that touch meetings. None combines live multilingual \emph{representation} with \emph{retained human authority}.
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}p{3.6cm}YY@{}}
+\toprule
+\textbf{Category} & \textbf{What they do well} & \textbf{Where Wakeel differs} \\
+\midrule
+AI note-takers (e.g.\ Otter, Fireflies, Fathom) & Join as a silent bot, record, transcribe, and summarise afterwards. & Wakeel \emph{participates}: it speaks, in the counterpart's language, on the principal's approved behalf. \\
+Platform copilots (Microsoft 365 Copilot in Teams, Zoom AI Companion, Gemini in Google Meet) & Deep integration inside one platform; recaps, catch-up, Q\&A. & Platform-agnostic; two meetings at once across platforms; Arabic-first supervision with RTL translation; an explicit approval gate. \\
+General AI assistants (e.g.\ Claude, ChatGPT) & Excellent reasoning over meeting content, usually via transcripts, notes or connectors after the fact. & Live, in-the-room presence with timing (turn-taking, barge-in), voice and face, under real-time principal control. \\
+Avatar and video-agent vendors (e.g.\ HeyGen, Tavus, Synthesia, D-ID) & Photorealistic avatars and conversational video agents, typically autonomous and vendor-hosted. & Not autonomous: nothing committal without approval. Consent-bound likeness, mandatory disclosure, EU-resident or self-hosted processing, and a tamper-evident audit trail. \\
+\bottomrule
+\end{tabularx}
+\caption{Positioning by category. Vendor capabilities change quickly; the comparison reflects typical, publicly described use.}
+\end{table}
+
+\callout{The difference in one sentence.}{Other tools either \emph{listen for} you or \emph{act as} you. Wakeel \emph{speaks for} you, in several rooms and languages at once, while every committal word remains your decision.}
+
+%=====================================================================
+\section{Compliance and ethics by design}
+%=====================================================================
+\begin{itemize}
+  \item \textbf{Consent for likeness.} The principal's recorded, revocable consent is required for the avatar and the voice (template drafted).
+  \item \textbf{Disclosure.} The AI's presence is announced at the start of every meeting in English, French and Arabic, satisfying EU AI Act transparency obligations (Art.~50).
+  \item \textbf{Recording only with consent.} Every participant consents to recording; the default is off, and per-participant consent is recorded.
+  \item \textbf{No emotion recognition or lie detection, ever} (cf.\ EU AI Act Art.~5(1)(f)). Prosody and video serve turn timing only.
+  \item \textbf{GDPR.} EU-only data, a DPIA before any pilot (outline drafted), and retention schedules per data category.
+  \item \textbf{No accent inference and no cross-meeting identity tracking} without opt-in consent and DPO approval.
+\end{itemize}
+
+%=====================================================================
+\section{Roadmap and decision points}
+%=====================================================================
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}p{0.6cm}p{3.6cm}Yp{3.0cm}@{}}
+\toprule
+\textbf{\#} & \textbf{Phase} & \textbf{Outcome} & \textbf{Decision gate} \\
+\midrule
+0 & Foundation & Multilingual STT, two streams, evaluation harness, governance. \textbf{Done.} & --- \\
+1 & Live capture & Meeting bridge, events, stored transcripts, recording-consent flow. & Platform choice (Teams first?) \\
+2 & Supervision & Dashboard, approval gate, audit log, stop and take-over. & DPO review of the gate \\
+3 & Agents & Translation and suggestions on Foundry (EU), private steering, prompt-injection defences. & Evaluation on own recordings \\
+4 & Voice + avatar & Personal voice and avatar, runtime consent, spoken disclosure. & Limited Access approval \\
+5 & Two meetings + integrations & End-to-end dual meetings; post-meeting summaries, actions, objectives via n8n. & Pilot readiness \\
+6 & Turn-taking + hardening & Turn-end prediction in the loop if it beats the baseline; load tests; DPIA sign-off; pilot. & Go/no-go \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Immediate asks.}
+\begin{enumerate}
+  \item Approve the Azure track, and file the Limited Access applications for personal voice and custom avatar.
+  \item Record consented evaluation meetings (per-participant tracks) in Arabic dialects, French, English and mixed speech. This is the only valid test of the real use case.
+  \item Decide on the Common Voice (Mozilla Data Collective account) and MASC datasets for additional public baselines.
+  \item Nominate the DPO and legal reviewers for the compliance drafts.
+\end{enumerate}
+
+%=====================================================================
+\section{Risks and open questions}
+%=====================================================================
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}p{4.2cm}Y@{}}
+\toprule
+\textbf{Risk} & \textbf{Mitigation} \\
+\midrule
+Dialect and code-switching accuracy is unknown & Own recordings, per-dialect evaluation, routing by evidence. \\
+Counterparts react badly to an AI delegate & Clear disclosure, an easy hand-over to a human, and a pilot with friendly partners first. \\
+Approval latency makes Wakeel seem slow & Pre-approved courtesies, prepared replies via turn-end prediction, holding phrases. \\
+Platform terms restrict bots or virtual devices & Prefer official media APIs (Teams Graph, Meet Media API); legal review of each platform's terms. \\
+Likeness misuse or impersonation & Consent gating, watermarking, Limited Access onboarding, audit, revocation. \\
+Prompt injection through speech & Untrusted-input handling, Prompt Shields, and the approval gate as a hard stop. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\appendix
+\section{Repository map (Phase 0)}
+\begin{tabularx}{\linewidth}{@{}p{4cm}Y@{}}
+\toprule
+\texttt{stt/} & Segmenter, streaming VAD, Whisper and Voxtral engines, hallucination guards, lossless intake, WebSocket service and client. \\
+\texttt{eval/} & WER, flicker and latency harness; tiers \emph{cyrkil-recorded}, \emph{public-benchmark}, \emph{synthetic} never pooled; dataset licences in \texttt{DATASETS.md}. \\
+\texttt{research/turn\_taking/} & Consent-first protocol, automatic turn-end labelling, correction CLI, target definition. \\
+\texttt{compliance/} & Consent form, disclosure lines (EN/FR/AR), recording notice, DPIA outline (drafts for legal review). \\
+\texttt{docs/adr/} & Architecture decisions: per-meeting pipeline, n8n outside real time, STT scope and speakers. \\
+\bottomrule
+\end{tabularx}
+
+\end{document}
