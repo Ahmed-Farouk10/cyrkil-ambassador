@@ -1,0 +1,41 @@
+[project]
+name = "wakeel"
+version = "0.0.1"
+description = "CYRKIL Wakeel: supervised AI meeting delegate (Phase 0: STT + measurement)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "websockets>=13",
+    "faster-whisper>=1.1",
+    "numpy>=1.26",
+    "soundfile>=0.12",
+    "sounddevice>=0.5",
+    "nvidia-cublas-cu12>=12.4; sys_platform == 'win32' or sys_platform == 'linux'",
+    "nvidia-cudnn-cu12>=9.1; sys_platform == 'win32' or sys_platform == 'linux'",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.8", "pre-commit>=4", "pre-commit-hooks>=5", "httpx>=0.27"]
+
+[tool.uv]
+package = false
+# resolve CUDA wheels that exist for both dev (Windows) and deploy (Linux)
+required-environments = [
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = ["gpu: needs a CUDA GPU and the Whisper model (run with -m gpu)"]
+addopts = "-m 'not gpu'"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "RUF"]
+ignore = ["S101"]  # asserts are fine in tests and self-checks
