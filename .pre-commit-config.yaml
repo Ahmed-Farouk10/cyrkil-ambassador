@@ -5,31 +5,31 @@ repos:
     hooks:
       - id: end-of-file-fixer
         name: end-of-file-fixer
-        entry: uv run --frozen python -m pre_commit_hooks.end_of_file_fixer
+        entry: uv run --no-sync python -m pre_commit_hooks.end_of_file_fixer
         language: system
         types: [text]
       - id: trailing-whitespace
         name: trailing-whitespace
-        entry: uv run --frozen python -m pre_commit_hooks.trailing_whitespace_fixer
+        entry: uv run --no-sync python -m pre_commit_hooks.trailing_whitespace_fixer
         language: system
         types: [text]
       - id: check-yaml
         name: check-yaml
-        entry: uv run --frozen python -m pre_commit_hooks.check_yaml
+        entry: uv run --no-sync python -m pre_commit_hooks.check_yaml
         language: system
         types: [yaml]
       - id: check-added-large-files
         name: check-added-large-files
-        entry: uv run --frozen python -m pre_commit_hooks.check_added_large_files --maxkb=500
+        entry: uv run --no-sync python -m pre_commit_hooks.check_added_large_files --maxkb=500
         language: system
       - id: ruff
         name: ruff
-        entry: uv run --frozen python -m ruff check --fix
+        entry: uv run --no-sync python -m ruff check --fix
         language: system
         types: [python]
       - id: ruff-format
         name: ruff-format
-        entry: uv run --frozen python -m ruff format
+        entry: uv run --no-sync python -m ruff format
         language: system
         types: [python]
   - repo: https://github.com/gitleaks/gitleaks

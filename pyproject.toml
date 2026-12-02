@@ -8,6 +8,7 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "websockets>=13",
     "faster-whisper>=1.1",
+    "av<19",  # faster-whisper 1.2.1 decode_audio passes metadata_errors, removed in av 19
     "numpy>=1.26",
     "soundfile>=0.12",
     "sounddevice>=0.5",
