@@ -30,9 +30,16 @@ def test_intake_is_lossless_and_measures_backlog():
     assert peak == 3.0
 
 
+async def _inline(
+    fn, *args
+):  # run the fake model inline: partial timing must not depend on threads
+    return fn(*args)
+
+
 @pytest.fixture
 def engine(monkeypatch):
     monkeypatch.setattr(whisper, "StreamingVAD", EnergyVAD)
+    monkeypatch.setattr(whisper.asyncio, "to_thread", _inline)
     monkeypatch.setattr(
         WhisperEngine,
         "transcribe",

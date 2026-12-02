@@ -17,9 +17,16 @@ class EnergyVAD:  # speech = loud frame; deterministic stand-in for Silero
         return 1.0 if np.sqrt(np.mean(frame**2)) > 0.01 else 0.0
 
 
+async def _inline(
+    fn, *args
+):  # run the fake model inline: partial timing must not depend on threads
+    return fn(*args)
+
+
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setattr(whisper, "StreamingVAD", EnergyVAD)
+    monkeypatch.setattr(whisper.asyncio, "to_thread", _inline)
     lang = {}
 
     def fake_transcribe(self, audio, beam_size=5):

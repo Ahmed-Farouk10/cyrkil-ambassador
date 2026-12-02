@@ -13,9 +13,14 @@ _ALEF = str.maketrans("أإآٱ", "اااا")  # أإآٱ -> ا
 
 
 def normalize(text: str) -> str:
-    """Lowercase, punctuation/symbols -> space, Arabic tashkeel/tatweel removed, alef forms
-    and Eastern Arabic digits unified. ى/ة are kept: they distinguish real words."""
+    """NFKC (folds Arabic presentation forms), lowercase, format chars removed,
+    punctuation/symbols -> space, Arabic tashkeel/tatweel removed, alef forms and Eastern
+    Arabic digits unified. Ya/alef maqsura and ta marbuta are kept: they distinguish words."""
     text = unicodedata.normalize("NFKC", text).lower().translate(_DIGITS).translate(_ALEF)
     text = _AR_DIACRITICS.sub("", text)
-    text = "".join(" " if unicodedata.category(c).startswith(("P", "S")) else c for c in text)
+    # invisible format chars (RLM/LRM, ZWJ/ZWNJ, BOM) vanish; punctuation/symbols become spaces
+    text = "".join(
+        "" if (cat := unicodedata.category(c)) == "Cf" else " " if cat[0] in "PS" else c
+        for c in text
+    )
     return " ".join(text.split())
