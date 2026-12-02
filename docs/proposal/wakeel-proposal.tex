@@ -6,7 +6,9 @@
 \usepackage[margin=2.3cm]{geometry}
 \usepackage{microtype}
 \usepackage{booktabs}
+\usepackage{float}
 \usepackage{tabularx}
+\usepackage{xltabular}
 \usepackage{array}
 \usepackage{enumitem}
 \usepackage[table]{xcolor}
@@ -50,9 +52,9 @@
 {\color{accent}\rule{\linewidth}{1.2pt}}\\[3em]
 \begin{tabular}{rl}
 Organisation & CYRKIL SASU, Paris \\
-Document & Proposal and analysis, version 0.9 (draft for review) \\
+Document & Proposal and analysis, version 1.0 (draft for review) \\
 Date & 2 December 2026 \\
-Status & Phase 0 complete; this document replaces further build work in the current window \\
+Status & Phase 0 complete; engine (c) evaluation and Phase 1 next \\
 Classification & Confidential, internal \\
 \end{tabular}
 \vfill
@@ -87,9 +89,9 @@ Phase~0 set out to prove the hardest foundations before anything is promised to 
   \end{itemize}
 \end{itemize}
 
-This document describes the complete system we intend to build on that foundation and how it differs from what is on the market. It covers the conversation intelligence (language routing between two recognition engines, noise suppression, turn-taking, interruption handling), multi-meeting isolation, memory, and post-meeting outputs. It also explains why the production path should run on \textbf{Microsoft Azure (AI Foundry and AI Speech) in EU regions}, and exactly how company data stays protected when we do.
+This document describes the complete system we intend to build on that foundation and how it differs from what is on the market. It covers the conversation intelligence (language routing between two recognition engines, noise suppression, turn-taking, interruption handling), multi-meeting isolation, memory, and post-meeting outputs. It also sets out how we would evaluate \textbf{OpenAI's newest streaming recogniser, served through Microsoft Foundry}, as a third engine, and exactly how company data stays protected if we use it.
 
-\callout{Recommendation.}{Approve the Azure production track (Section~\ref{sec:azure}), with Phase~1 (live meeting capture and the approval gate) as the next build. Start the Microsoft Limited Access applications for personal voice and custom avatar now, because approval takes weeks and is on the critical path.}
+\callout{Recommendation.}{Evaluate GPT-Live-Transcribe on Microsoft Foundry as \textbf{engine~(c)}, behind the existing engine interface (Section~\ref{sec:azure}). Gate it on two conditions: a guarantee that processing stays in the EU, and approved Modified Abuse Monitoring. Local sovereign mode (Whisper and Voxtral on CYRKIL hardware) stays the default for confidential meetings. In parallel, build Phase~1 (live meeting capture and the approval gate) next. Start the Microsoft Limited Access applications for personal voice and custom avatar now, because approval takes weeks and is on the critical path.}
 
 %=====================================================================
 \section{The problem, and why it is worth solving}
@@ -124,7 +126,7 @@ Everything lives in one repository with conventions that agents and engineers bo
 \subsection{Speech recognition pipeline}
 Each meeting participant's audio arrives as a stream. A voice-activity detector (Silero, run without heavyweight dependencies) splits speech from silence. A segmenter turns speech into utterances, using hysteresis so it does not chatter on pauses, plus a hard cap so latency stays bounded. Each utterance is transcribed, tagged with its detected language and a confidence score, and emitted as a typed event.
 
-\begin{table}[h]
+\begin{table}[H]
 \centering\small
 \begin{tabularx}{\linewidth}{@{}p{4.2cm}Y@{}}
 \toprule
@@ -155,7 +157,7 @@ The principal spoke French, English and Arabic into the laptop microphone. Every
 \subsubsection*{Public benchmark (FLEURS, about 30 minutes per language)}
 FLEURS is Google's open multilingual speech test set: native speakers reading Wikipedia sentences, licensed CC-BY-4.0. We sampled it reproducibly (fixed seed, one recording per sentence). Its Arabic portion is \emph{Modern Standard Arabic read by Egyptian speakers}, not dialect, and is labelled as such.
 
-\begin{table}[h]
+\begin{table}[H]
 \centering\small
 \begin{tabular}{@{}lrrr@{}}
 \toprule
@@ -171,7 +173,7 @@ All & 520 & \textbf{6.9\%} & 10.8\% \\
 \caption{Word error rate (lower is better) on 11{,}778 reference words.}
 \end{table}
 
-\begin{table}[h]
+\begin{table}[H]
 \centering\small
 \begin{tabular}{@{}lccc@{}}
 \toprule
@@ -299,7 +301,7 @@ Section~\ref{sec:avatar} covers the technology choices.
 \subsection{Memory management}
 Memory is organised in three layers with different lifetimes and access rules:
 
-\begin{table}[h]
+\begin{table}[H]
 \centering\small
 \begin{tabularx}{\linewidth}{@{}p{2.8cm}Yp{3.4cm}@{}}
 \toprule
@@ -326,7 +328,7 @@ Outputs follow a fixed JSON schema, so they can feed the CRM, the calendar or a 
 
 \subsection{Latency budget}
 
-\begin{table}[h]
+\begin{table}[H]
 \centering\small
 \begin{tabular}{@{}lrl@{}}
 \toprule
@@ -351,7 +353,7 @@ Avatar lip-sync, first frame & 200--400\,ms & to measure \\
 We evaluated two routes: fully local open-source models, and managed services.
 
 \subsection{Local open-source}
-\begin{table}[h]
+\begin{table}[H]
 \centering\small
 \begin{tabularx}{\linewidth}{@{}p{3.2cm}p{2.2cm}Y@{}}
 \toprule
@@ -373,53 +375,106 @@ Qwen3 4B / 8B (reasoning) & Apache-2.0 & Runs locally via Ollama; good Arabic an
 Azure AI Speech offers \textbf{personal voice} and \textbf{custom text-to-speech avatars}, real-time over WebRTC, in EU regions. Both are \emph{Limited Access} services: Microsoft reviews the use case and requires a recorded consent statement from the person whose likeness is used. This matches Wakeel's own consent rule. It removes the GPU ceiling and the porting work, and it lets two meetings render in parallel.
 
 %=====================================================================
-\section{Future approach: Azure, and keeping company data secure}
+\section{Future work: OpenAI's newest streaming recogniser, used securely}
 \label{sec:azure}
 %=====================================================================
 
-\subsection{Why Azure}
+Phase~0 proved the speech layer with two local engines. The next step is to evaluate OpenAI's newest streaming speech recognition, served through Microsoft Foundry, as a third engine. It needs to be adopted in a way that keeps CYRKIL's meeting content under CYRKIL's control, and that makes up for the one thing an API model cannot do: be fine-tuned on our own data.
+
+\subsection{Which model, and why now}
 \begin{itemize}
-  \item \textbf{One governed platform for every AI component.}
+  \item \textbf{GPT-Realtime-Whisper} (May 2026) was OpenAI's first natively streaming Whisper-generation model. Text arrives while the speaker is still talking, with a setting that trades latency against accuracy.
+  \item \textbf{GPT-Live-Transcribe} (July 2026) is its successor, built for the same live use case. OpenAI now recommends it over GPT-Realtime-Whisper for new integrations.
   \begin{itemize}
-    \item Azure AI Foundry hosts the reasoning models and Microsoft Agent Framework orchestrates the agents.
-    \item Azure AI Speech covers recognition, personal voice and avatar.
-    \item Microsoft Graph provides Teams meeting presence.
+    \item On OpenAI's real-world audio benchmark it reports a word error rate of 9.60\%, against 11.65\% for GPT-Realtime-Whisper and 15.21\% for the original Whisper API model.
+    \item It also accepts meeting context: a free-text prompt, keyword lists and several expected languages.
   \end{itemize}
-  \item \textbf{EU residency as a configuration, not a promise.} Resources are deployed in EU regions (e.g.\ Sweden Central, France Central, West Europe), and model deployments use the EU data zone, so prompts and outputs are processed within the EU.
-  \item \textbf{Enterprise identity and controls the company already uses}: Entra ID, Key Vault, Defender, Purview, Azure Policy.
-  \item \textbf{A clean migration path.} Phase~0 put every engine behind an interface, so Foundry replaces the local model and Azure Speech replaces the local voice and avatar without touching the gate, the memory, or the dashboard.
+  \item Both models are listed in the Microsoft Foundry model catalogue.
 \end{itemize}
 
-\subsection{How company data stays protected in Foundry}
-The core concern is simple: \emph{will our meeting content, briefings and strategy leave our control or train someone else's model?} The architecture answers it with layered controls:
+\callout{Position.}{Target GPT-Live-Transcribe, and keep GPT-Realtime-Whisper as a comparison point. These are the vendor's own figures on the vendor's own audio. Neither model replaces anything until it beats our local engines on CYRKIL's own recordings.}
 
-\begin{table}[h]
+\subsection{How it fits what Phase 0 built}
+Nothing in the architecture changes. The model becomes \textbf{engine~(c)} behind the same engine interface as Whisper (local) and Voxtral (local).
+
+\begin{table}[H]
 \centering\small
-\begin{tabularx}{\linewidth}{@{}p{3.6cm}Y@{}}
+\begin{tabularx}{\linewidth}{@{}p{4.4cm}Y@{}}
 \toprule
-\textbf{Concern} & \textbf{Control} \\
+\textbf{Phase 0 component} & \textbf{What happens with engine (c)} \\
 \midrule
-Training on our data & Microsoft's published commitment for Azure-hosted models: prompts and outputs are not used to train foundation models and are not shared with other customers or with the model provider. \\
-Data leaving the EU & EU regions only, EU data-zone model deployments, and an Azure Policy ``allowed locations'' rule that \emph{prevents} anyone from deploying elsewhere. \\
-Retention for abuse monitoring & By default, prompts may be retained for a limited period for abuse review. CYRKIL applies for \emph{modified abuse monitoring}, under which content is not stored for human review. \\
-Network exposure & Private endpoints and a private virtual network; public network access disabled on AI, storage and database resources. \\
-Credentials & Managed identities and Entra ID role-based access; no API keys in code; secrets in Key Vault. \\
-Encryption & At rest by default; customer-managed keys in Key Vault for storage, speech and search resources where supported. \\
-Prompt injection & Azure AI Content Safety Prompt Shields on all counterpart-originated text, plus the structural rule that only the approval gate can release speech. \\
-Visibility and audit & Diagnostic logs to an EU Log Analytics workspace; Defender for Cloud posture management; Purview classification and data-loss prevention on stored transcripts. \\
-Likeness misuse & Limited Access onboarding with recorded consent; a runtime consent check; immediate revocation; synthetic-speech watermarking. \\
+Engine interface and typed events & New adapter: one Realtime WebSocket session per participant track. Audio is resampled from 16\,kHz to the 24\,kHz PCM the API expects, inside the intake. \\
+Evaluation harness (three tiers, never pooled) & Engine~(c) runs the same bake-off: WER, CER, flicker, endpointing and compute latency (p50/p95), per language and dialect, plus cost per meeting hour. \\
+Evidence-based routing table & Engine~(c) wins a (language, dialect) cell only if the measurements say so. Example outcome: API for French and English, local fine-tuned Whisper for Gulf Arabic. \\
+Lossless intake and high-water mark & Unchanged. Network jitter appears as a \texttt{stream\_lagging} event, never as lost audio. \\
+Hallucination guards and Arabic normalisation & Applied to engine~(c) output exactly as to the local engines. \\
 \bottomrule
 \end{tabularx}
-\caption{Data-protection controls on the Azure path. Specific commitments must be confirmed with the Microsoft account team and the DPO before contracting.}
+\caption{Engine (c) slots into the Phase~0 design without changing it.}
 \end{table}
 
-\subsection{Residual risks we still own}
-\begin{itemize}
-  \item \textbf{Meeting platforms are data processors too.} Audio passes through Google or Microsoft before it reaches Wakeel. The DPIA must cover both.
-  \item \textbf{Telemetry and support access} must be reviewed under the Microsoft Data Protection Addendum and the EU Data Boundary scope.
-  \item \textbf{Model updates} can change behaviour. Pin model versions, and re-run the evaluation harness before every upgrade.
-  \item \textbf{The weakest link is human.} Strict roles for who may approve on the principal's behalf, with every approval logged by name.
-\end{itemize}
+\paragraph{Two gaps we must design around.}
+\begin{enumerate}
+  \item \textbf{No per-segment confidence score from the live model.} Our hallucination guards and confidence-based routing need a substitute signal:
+  \begin{itemize}
+    \item agreement with local Whisper, run in shadow mode during evaluation and on critical spans;
+    \item and, for numbers, dates, names and commitments, a mandatory second pass with a batch model.
+  \end{itemize}
+  \item \textbf{No detected language returned by the live model.} Language tracking stays local, using the declared languages from the briefing and local language ID. This also keeps the GDPR line we already drew: we never infer accent or origin.
+\end{enumerate}
+
+\subsection{Compensating for ``no fine-tuning''}
+\label{sec:nofinetune}
+Local models can be fine-tuned on dialect data; an API model cannot. We compensate in four layers, each one measured:
+\begin{enumerate}
+  \item \textbf{Meeting context, from the briefing.} The briefing already holds the participants, organisations, expected languages and key terms. That feeds the model's prompt, keyword and language-hint fields. These are the same terms that build our critical-span detector, so there's one source of truth. OpenAI reports that adding context raised GPT-Live-Transcribe's semantic accuracy from 38.5\% to 44.6\% on its context-aware benchmark. We measure the gain on our own data.
+  \item \textbf{Delay tuning per meeting.} The latency/accuracy setting is chosen per language from bake-off results, not guessed.
+  \item \textbf{Post-recognition correction.} Normalisation, plus glossary-constrained correction of critical spans. A segment flagged as critical is re-checked before it can reach the translation or the approval gate.
+  \item \textbf{Local fine-tuned Whisper remains in the routing table.} Where dialectal Arabic is weak on the API, the routing table sends that speaker to our fine-tuned local engine. Fine-tuning is not lost; it moves to the cells where it pays.
+\end{enumerate}
+
+\subsection{Keeping company data secure}
+\label{sec:security}
+The concern is simple: meeting audio, briefings and strategy must not leave CYRKIL's control, leave the EU, or train anyone's model.
+
+{\small
+\begin{xltabular}{\linewidth}{@{}p{2.9cm}Yp{3.3cm}@{}}
+\toprule
+\textbf{Concern} & \textbf{Control} & \textbf{Status} \\
+\midrule
+\endhead
+Processing location & Microsoft's documentation describes GPT-Realtime-Whisper as a Global Standard deployment. Global deployments may process requests in any region where the model is deployed. EU processing needs a Data Zone (EU) or regional deployment in an EU region. & \textbf{\color{warn}Blocking.} Confirm with the Microsoft account team for GPT-Live-Transcribe. No production use without an EU processing guarantee. \\
+Retention for abuse monitoring & By default, prompts and outputs may be retained for up to 30 days for abuse review. CYRKIL applies for Modified Abuse Monitoring on the Wakeel resource, so content is not stored. & Apply now; approval is per resource. \\
+Training on our data & Models sold by Azure do not train on customer prompts or outputs, per Microsoft's data-privacy commitments. & Confirm in the DPA. \\
+Network exposure & Private endpoint, public network access disabled, managed identity, no API keys in code. & Design \\
+Data minimisation & Only voice-detected speech from consented participant tracks is sent. The principal's private steering channel never leaves CYRKIL infrastructure. & Built into the intake \\
+Confidential meetings & Each meeting carries a classification in its briefing. ``Confidential'' forces local-only engines automatically. The API engine is disabled for that meeting, and this is logged. & Router policy \\
+Our own records & Transcripts and audit logs are stored in CYRKIL's EU tenant with customer-managed keys. The API never receives anything but audio and context hints. & Design \\
+Vendor change and lock-in & The model version is pinned. The harness is re-run before any upgrade. The engine interface lets us return to local-only at any time. & Built \\
+\bottomrule
+\caption{Data-protection controls for engine (c).}
+\end{xltabular}}
+
+
+\callout{Sovereign mode is a feature, not a fallback.}{Wakeel can always run fully local, with Whisper and Voxtral on CYRKIL hardware. The API engine is an option that wins cells in the routing table on evidence. It is never a dependency.}
+
+\subsection{Plan and decision gates}
+\label{sec:enginec-plan}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}p{0.8cm}Yp{4.6cm}@{}}
+\toprule
+\textbf{Step} & \textbf{Outcome} & \textbf{Gate} \\
+\midrule
+1 & Microsoft account team: EU processing for GPT-Live-Transcribe; Modified Abuse Monitoring application & No EU guarantee means evaluation on public data only \\
+2 & Engine (c) adapter, 24\,kHz intake, context injection from the briefing & Tests pass; no change to gate, memory or dashboard \\
+3 & Bake-off on public and CYRKIL-recorded tiers, including dialects and code-switching, with and without context & Measured gain over local Whisper per cell \\
+4 & Routing table updated; ``confidential means local'' policy enforced & DPO review \\
+5 & Pilot on non-confidential meetings & Go/no-go \\
+\bottomrule
+\end{tabularx}
+\caption{Engine (c) evaluation plan.}
+\end{table}
 
 %=====================================================================
 \section{How Wakeel differs from what exists}
@@ -427,7 +482,7 @@ Likeness misuse & Limited Access onboarding with recorded consent; a runtime con
 
 The market has many tools that touch meetings. None combines live multilingual \emph{representation} with \emph{retained human authority}.
 
-\begin{table}[h]
+\begin{table}[H]
 \centering\small
 \begin{tabularx}{\linewidth}{@{}p{3.6cm}YY@{}}
 \toprule
@@ -459,13 +514,19 @@ Avatar and video-agent vendors (e.g.\ HeyGen, Tavus, Synthesia, D-ID) & Photorea
 %=====================================================================
 \section{Roadmap and decision points}
 %=====================================================================
-\begin{table}[h]
+\begin{table}[H]
 \centering\small
 \begin{tabularx}{\linewidth}{@{}p{0.6cm}p{3.6cm}Yp{3.0cm}@{}}
 \toprule
 \textbf{\#} & \textbf{Phase} & \textbf{Outcome} & \textbf{Decision gate} \\
 \midrule
 0 & Foundation & Multilingual STT, two streams, evaluation harness, governance. \textbf{Done.} & --- \\
+0b & Engine (c) evaluation & GPT-Live-Transcribe on Foundry, running alongside Phases 1--2 (plan in Section~\ref{sec:enginec-plan}): \\
+ & \quad c1. EU processing + abuse monitoring & Account-team confirmation, Modified Abuse Monitoring application. & No EU guarantee: public data only \\
+ & \quad c2. Adapter & Engine (c) adapter, 24\,kHz intake, briefing context injection. & Tests pass; gate, memory, dashboard unchanged \\
+ & \quad c3. Bake-off & Public and CYRKIL-recorded tiers, dialects and code-switching, with and without context. & Measured gain over local Whisper per cell \\
+ & \quad c4. Routing & Routing table updated; ``confidential means local'' enforced. & DPO review \\
+ & \quad c5. Pilot & Non-confidential meetings only. & Go/no-go \\
 1 & Live capture & Meeting bridge, events, stored transcripts, recording-consent flow. & Platform choice (Teams first?) \\
 2 & Supervision & Dashboard, approval gate, audit log, stop and take-over. & DPO review of the gate \\
 3 & Agents & Translation and suggestions on Foundry (EU), private steering, prompt-injection defences. & Evaluation on own recordings \\
@@ -478,7 +539,8 @@ Avatar and video-agent vendors (e.g.\ HeyGen, Tavus, Synthesia, D-ID) & Photorea
 
 \paragraph{Immediate asks.}
 \begin{enumerate}
-  \item Approve the Azure track, and file the Limited Access applications for personal voice and custom avatar.
+  \item Ask the Microsoft account team about EU processing for GPT-Live-Transcribe, and apply for Modified Abuse Monitoring on the Wakeel resource.
+  \item File the Limited Access applications for personal voice and custom avatar.
   \item Record consented evaluation meetings (per-participant tracks) in Arabic dialects, French, English and mixed speech. This is the only valid test of the real use case.
   \item Decide on the Common Voice (Mozilla Data Collective account) and MASC datasets for additional public baselines.
   \item Nominate the DPO and legal reviewers for the compliance drafts.
@@ -487,7 +549,7 @@ Avatar and video-agent vendors (e.g.\ HeyGen, Tavus, Synthesia, D-ID) & Photorea
 %=====================================================================
 \section{Risks and open questions}
 %=====================================================================
-\begin{table}[h]
+\begin{table}[H]
 \centering\small
 \begin{tabularx}{\linewidth}{@{}p{4.2cm}Y@{}}
 \toprule
@@ -499,13 +561,15 @@ Approval latency makes Wakeel seem slow & Pre-approved courtesies, prepared repl
 Platform terms restrict bots or virtual devices & Prefer official media APIs (Teams Graph, Meet Media API); legal review of each platform's terms. \\
 Likeness misuse or impersonation & Consent gating, watermarking, Limited Access onboarding, audit, revocation. \\
 Prompt injection through speech & Untrusted-input handling, Prompt Shields, and the approval gate as a hard stop. \\
+API model processed outside the EU & Production use only with a Data Zone (EU) or EU regional deployment, confirmed by the Microsoft account team. Modified Abuse Monitoring, so content is not retained. Meetings classified ``confidential'' are forced onto local engines automatically, and this is logged. Without an EU guarantee, evaluation runs on public data only (Section~\ref{sec:security}). \\
+No fine-tuning on dialects (API model) & Meeting context from the briefing (prompt, keywords, expected languages), delay tuning per language, and glossary-constrained correction of critical spans. Dialect cells where the API is weak are routed to our fine-tuned local Whisper (Section~\ref{sec:nofinetune}). \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
 \appendix
 \section{Repository map (Phase 0)}
-\begin{tabularx}{\linewidth}{@{}p{4cm}Y@{}}
+\begin{tabularx}{\linewidth}{@{}p{4.4cm}Y@{}}
 \toprule
 \texttt{stt/} & Segmenter, streaming VAD, Whisper and Voxtral engines, hallucination guards, lossless intake, WebSocket service and client. \\
 \texttt{eval/} & WER, flicker and latency harness; tiers \emph{cyrkil-recorded}, \emph{public-benchmark}, \emph{synthetic} never pooled; dataset licences in \texttt{DATASETS.md}. \\
