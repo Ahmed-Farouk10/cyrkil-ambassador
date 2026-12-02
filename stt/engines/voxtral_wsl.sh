@@ -21,10 +21,12 @@ case "${1:-}" in
     ;;
   serve)
     . "$ENV_DIR/.venv/bin/activate"
+    # --enforce-eager: torch.compile needs a C compiler that stock WSL Ubuntu lacks; eager is
+    # slower, so Voxtral latency here is an upper bound. Upgrade: apt install build-essential.
     # 1 h of audio = 45000 tokens (80 ms/token); 2 streams fit in a 64k context budget
-    VLLM_DISABLE_COMPILE_CACHE=1 exec vllm serve "$MODEL" \
+    exec vllm serve "$MODEL" \
       --quantization fp8_per_tensor --max-model-len 65536 --gpu-memory-utilization 0.85 \
-      --compilation_config '{"cudagraph_mode": "PIECEWISE"}' \
+      --enforce-eager \
       --host 127.0.0.1 --port "$PORT"
     ;;
   *) echo "usage: $0 setup|serve" >&2; exit 2 ;;
