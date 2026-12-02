@@ -1,0 +1,20 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Lint
+        run: uv run --frozen python -m ruff check . && uv run --frozen python -m ruff format --check .
+      - name: Tests (CPU only; GPU tests are marked and skipped)
+        run: uv run --frozen python -m pytest -q

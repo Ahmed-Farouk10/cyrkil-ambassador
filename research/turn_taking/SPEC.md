@@ -1,6 +1,6 @@
 # Turn-taking predictor: data collection spec (Phase 0)
 
-**Goal:** predict that the current speaker is about to finish, so Wakeel can prepare a reply (still gated) before the VAD's 500 ms of endpointing silence is over. It is only adopted if it beats the VAD baseline in `eval/` (CLAUDE.md, phase 6).
+**Goal:** predict that the current speaker is about to finish, so Wakeel can prepare a reply (still gated) before the VAD's 500 ms of endpointing silence is over. It is only adopted if it beats the VAD baseline in `eval/` (roadmap phase 6).
 
 **Scope now:** protocol, automatic labels, a label-correction CLI and the planned features. **No training and no feature-extraction code** until consented data exists.
 

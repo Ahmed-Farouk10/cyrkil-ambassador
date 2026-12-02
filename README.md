@@ -1,62 +1,154 @@
-# Wakeel (وكيل)
+<div align="center">
 
-CYRKIL's supervised AI meeting delegate. **Phase 0** covers the foundation and the measurement tools: local GPU speech recognition for two streams at once, a WER and latency bake-off harness, and the turn-taking data protocol. No avatar, voice, agents or dashboard yet.
+# Wakeel · وكيل
 
-Read **[CLAUDE.md](CLAUDE.md)** first, especially the non-negotiable rules. Architecture: [ADR 0001](docs/adr/0001-architecture.md), [ADR 0002](docs/adr/0002-stt-scope-and-speakers.md). Compliance drafts (for DPO review): [compliance/](compliance/).
+**A supervised AI delegate that attends video meetings on its principal's behalf: in two meetings at once, in Arabic, French and English, without ever committing to anything the principal hasn't approved.**
 
-## Quickstart (Windows 11, NVIDIA GPU)
-```powershell
-uv sync                                   # Python 3.12 env with CUDA libs (cuBLAS/cuDNN wheels)
-copy .env.example .env                    # then set POSTGRES_PASSWORD and N8N_ENCRYPTION_KEY
-docker compose up -d                      # redis :6379, postgres :5433, n8n :5678 (localhost only)
-uv run python -m pre_commit install       # ruff, gitleaks (docker), large-file guard
-uv run python -m pytest -q                # unit tests, no GPU needed
-```
-On machines with Windows Application Control, the venv's `.exe` shims are blocked. Always run tools as `python -m <tool>`.
+[![ci](https://github.com/Ahmed-Farouk10/cyrkil-ambassador/actions/workflows/ci.yml/badge.svg)](https://github.com/Ahmed-Farouk10/cyrkil-ambassador/actions/workflows/ci.yml)
+![python](https://img.shields.io/badge/python-3.12-blue)
+![status](https://img.shields.io/badge/phase-0%20complete-success)
+![tests](https://img.shields.io/badge/tests-42%20passing-brightgreen)
 
-### Speech recognition service
-```powershell
-uv run python -m stt.server               # ws://127.0.0.1:8010/ws/transcribe, GET /health
-uv run python -m stt.client --file talk.wav --stream-id meetingA --partials
-uv run python -m stt.client --device 1 --stream-id meetingB   # microphone (--list-devices)
-```
-- **One WebSocket = one participant track.** The client sends 16 kHz mono int16 PCM, then the text frame `end`.
-- **Events** (`stt/events.py`, schema v1):
-  - `segment_partial` carries the LocalAgreement-2 stable and unstable text.
-  - `segment_committed` carries the text, language, confidence and `endpointing_ms` + `compute_ms` = `latency_ms`, plus the reasons for any hallucination-guard drops.
-  - `stream_lagging` is sent when the backlog passes `STT_HIGH_WATER_S`. Partials pause; audio is never dropped.
-- **First start** downloads `large-v3-turbo` (~1.6 GB) and warms up the GPU.
+[Proposal (PDF)](docs/proposal/wakeel-proposal.pdf) · [Principles](docs/PRINCIPLES.md) · [Architecture decisions](docs/adr/) · [Evaluation datasets](eval/DATASETS.md) · [Compliance drafts](compliance/)
 
-### Bake-off (`eval/`)
-```powershell
-uv run python -m eval.run eval/data/manifest.jsonl --engine whisper --concurrency 2 --out eval/data/results/whisper.json
-```
-- **Manifest** is JSONL: `{"audio", "reference", "language": "ar|fr|en|mixed", "dialect"?, "synthetic"?}`.
-- **Report:** corpus WER per language/dialect (mixed-language rows include a detected-language breakdown), flicker rate, and endpointing, compute and total latency as p50/p95.
-- **Synthetic audio** (e.g. TTS) is marked **SYNTHETIC — NOT VALID**. Only consented real recordings count.
+</div>
 
-### Voxtral Realtime (second engine, bake-off only)
-vLLM is Linux-only, so this engine runs in WSL2. It is FP8 because the official model needs ≥16 GB of GPU memory in BF16.
-```powershell
-wsl -d Ubuntu -- bash stt/engines/voxtral_wsl.sh setup
-wsl -d Ubuntu -- bash stt/engines/voxtral_wsl.sh serve       # ws://127.0.0.1:8011/v1/realtime
-uv run python -m eval.run eval/data/manifest.jsonl --engine voxtral
-```
-Stop the Whisper server first: the 12 GB dev GPU holds one engine at a time.
+---
 
-### Turn-taking research data
-```powershell
-uv run python -m research.turn_taking.auto_label research/turn_taking/data/session_001
-uv run python -m research.turn_taking.label_cli  research/turn_taking/data/session_001
-```
-See [research/turn_taking/SPEC.md](research/turn_taking/SPEC.md). Labeling refuses to run without every participant's consent in `consent.json`.
+## Why this exists
 
-## Layout
-| Folder | Phase 0 content |
+Senior people in cross-border business keep running into the same wall: the meetings that matter overlap, they happen in different languages, and each one needs someone in the room who can speak for the company. The usual options are to decline, to send someone who can't commit, or to attend one meeting with an interpreter and miss the other.
+
+Wakeel is built for the middle ground. It joins meetings as a **disclosed** AI delegate, with the principal's consented avatar and voice. The principal watches every meeting from one screen, showing the live transcript, an Arabic translation and a suggested reply, and steers privately in writing or by voice. **Nothing committal is said without their approval**, and they can stop, correct or take over at any moment.
+
+> Other tools either *listen for* you (note-takers) or *act as* you (autonomous avatars).
+> Wakeel *speaks for* you, in several rooms and languages at once, while every committal word stays your decision.
+
+## Where it stands
+
+Phase 0 builds and measures the foundation everything else depends on: **real-time multilingual speech recognition that is fast, honest about its errors, and measured on real data**.
+
+| | Result |
 |---|---|
-| `capture/` | file (real-time paced) and microphone sources |
-| `stt/` | segmenter, streaming Silero VAD, Whisper + Voxtral engines, guards, intake, WebSocket server/client |
-| `eval/` | WER, flicker, latency harness |
-| `research/turn_taking/` | spec, auto-labeler, correction CLI |
-| `compliance/` | consent, disclosure (EN/FR/AR), recording notice, DPIA outline (drafts) |
-| `agents/ gate/ avatar/ dashboard/ integrations/` | placeholders for later phases |
+| Live mic test (principal's own voice, AR / FR / EN) | Correct language on every sentence · **750–950 ms** from end of speech to final text |
+| Two meetings at once | Two independent streams, one shared GPU model · **1.3 GB** VRAM on a laptop RTX 5070 |
+| Accuracy, FLEURS public benchmark (≈30 min per language) | Whisper large-v3-turbo **6.9 %** WER overall (AR 10.5 · FR 6.2 · EN 5.0) |
+| Second engine, Voxtral Realtime (FP8, local vLLM) | 10.8 % WER · **0 % flicker** (append-only) · 718 ms p50 end-of-speech → text |
+| Engineering | 42 tests, typed and versioned events, ADRs, CI, compliance templates |
+
+<sub>The 500 ms of every latency figure is deliberate: the silence the system waits for before deciding someone has finished speaking. The Voxtral numbers come from a 12 GB GPU, below the 16 GB its model card asks for, so treat them as a lower bound on what it can do. FLEURS is read speech; dialects and real meetings need our own consented recordings, and the eval harness keeps those tiers apart.</sub>
+
+## How it works
+
+```mermaid
+flowchart LR
+    M["Meeting A / B<br/>(Meet, Teams)"] --> B["Presence bridge<br/>audio in · voice/video out"]
+    B --> F["Audio front-end<br/>denoise · echo-cancel · VAD"]
+    F --> R["Recognition<br/>Whisper ⇄ Voxtral<br/>language routing"]
+    R --> T["Turn-taking<br/>endpointing · barge-in<br/>V-JEPA predictor"]
+    R --> A["Meeting agent<br/>Arabic translation<br/>suggested reply"]
+    A --> MEM["Memory<br/>working · episodic"]
+    D["Principal dashboard<br/>two panes · RTL"] <--> G
+    A --> G{{"Approval gate<br/>+ hash-chained audit"}}
+    G -->|approved only| V["Voice + avatar<br/>consent-checked"]
+    T -. can always silence .-> V
+    V --> B
+    MEM --> P["Post-meeting<br/>summary · actions · objectives"]
+
+    classDef built fill:#d8f3dc,stroke:#2d6a4f;
+    class F,R built;
+```
+
+<sub>Green = built and measured in Phase 0. The rest is designed in the [proposal](docs/proposal/wakeel-proposal.pdf) and phased in the roadmap below.</sub>
+
+Every meeting runs its **own** pipeline: its own capture, recognition state, agent context, memory namespace and approval queue. Only stateless, thread-safe resources are shared (the GPU model, the event bus), so a problem in one meeting cannot stall or leak into the other.
+
+## Engineering decisions worth a look
+
+**Latency is measured from when audio *arrives*, not when it is processed.** The first measurements looked great: 297 ms. That was impossible, since the system waits 500 ms of silence by design. Timestamps were being taken after processing, so whenever the engine fell behind, its own lag disappeared from the number. Every chunk is now stamped on receipt, and latency is split into `endpointing_ms` (waiting for the speaker) and `compute_ms` (producing text).
+
+**No audio is ever dropped.** Intake is lossless, with a high-water mark. When a stream falls behind, the system sheds *optional* work (live previews), emits a `stream_lagging` event and records queue depth, but never discards speech.
+
+**The screen doesn't flicker.** Live previews use *LocalAgreement-2*: a word is shown as stable only once two consecutive hypotheses agree. It is tested as a property: stable words are never retracted.
+
+**Hallucinations are guarded, and every drop is logged.** Whisper invents text in silence: "Thank you.", "Merci.", and Arabic subtitle credits such as «ترجمة نانسي قنقر» learned from subtitled video. The guards combine the model's own no-speech and repetition signals with a per-language blocklist. Courtesy phrases that people really say in meetings are dropped only at low confidence, and every drop is logged with its reason.
+
+**Arabic is first-class, down to the code point.** Shared normalisation removes tashkeel and tatweel, unifies alef forms and Eastern Arabic digits, folds presentation forms and strips invisible bidi marks. The tests are written from hex code points, so terminal rendering can't hide a bug. They did catch one: an RLM-wrapped hallucination slipped past the blocklist.
+
+**Two engines sit behind one interface, chosen by evidence.** Whisper decodes each utterance with the highest accuracy. Voxtral streams append-only text, ideal for live previews. A bake-off harness, not opinion, decides routing. The first Voxtral run showed 22–46 % "flicker"; it was our bug, sub-word pieces treated as whole words, fixed and covered by a test before re-measuring.
+
+**Rules are structural, not conventions.** Only the gate service may emit the event that makes Wakeel speak. The turn-taking layer can always silence it. No accent inference (a GDPR Art. 9 proxy), no emotion recognition, ever.
+
+## Quickstart
+
+Requirements: Windows 11 or Linux, Python 3.12 with [uv](https://docs.astral.sh/uv/), Docker, an NVIDIA GPU (CPU works for tests).
+
+```bash
+uv sync                                    # env + CUDA libraries (cuBLAS / cuDNN wheels)
+cp .env.example .env                       # set POSTGRES_PASSWORD and N8N_ENCRYPTION_KEY
+docker compose up -d                       # redis :6379 · postgres :5433 · n8n :5678 (localhost only)
+uv run python -m pytest -q                 # 42 tests, no GPU needed
+```
+
+**Talk to it** (one WebSocket = one participant track; run two clients for two meetings):
+
+```bash
+uv run python -m stt.server                                    # ws://127.0.0.1:8010/ws/transcribe
+uv run python -m stt.client --device 1 --stream-id me --partials   # your microphone
+uv run python -m stt.client --file talk.wav --stream-id meetingB   # a recording, paced in real time
+```
+
+**Run the bake-off:**
+
+```bash
+uv run python -m eval.public fleurs --minutes 30 --seed 13       # reproducible public subset
+uv run python -m eval.run eval/data/public/fleurs/manifest.jsonl --engine whisper --concurrency 2
+```
+
+<details>
+<summary>Second engine: Voxtral Realtime on vLLM (WSL2)</summary>
+
+vLLM is Linux-only, so Voxtral runs in WSL2. On a 12 GB GPU it runs FP8, in eager mode, with ~4-minute sessions (see the script's comments for why).
+
+```bash
+wsl -d Ubuntu -- bash stt/engines/voxtral_wsl.sh setup
+wsl -d Ubuntu -- bash stt/engines/voxtral_wsl.sh serve          # ws://127.0.0.1:8011/v1/realtime
+uv run python -m eval.run eval/data/public/fleurs/manifest.jsonl --engine voxtral --concurrency 2
+```
+</details>
+
+## Repository map
+
+| Path | What's inside |
+|---|---|
+| [`stt/`](stt/) | Segmenter state machine, streaming Silero VAD (no torch), Whisper and Voxtral engines, hallucination guards, lossless intake, WebSocket server and client |
+| [`eval/`](eval/) | WER / flicker / latency harness; tiers `cyrkil-recorded` · `public-benchmark` · `synthetic`, never pooled; [dataset licences](eval/DATASETS.md) |
+| [`research/turn_taking/`](research/turn_taking/) | Consent-first protocol for a V-JEPA 2.1 + prosody turn-end predictor: auto-labeller, correction CLI, target definition |
+| [`compliance/`](compliance/) | Consent form, disclosure lines (EN / FR / AR), recording notice, DPIA outline (drafts for legal review) |
+| [`capture/`](capture/) | Audio sources: files paced in real time, microphones |
+| [`docs/`](docs/) | [Principles](docs/PRINCIPLES.md), [ADRs](docs/adr/) and the [technical proposal](docs/proposal/wakeel-proposal.pdf) |
+
+## Roadmap
+
+| Phase | Outcome | Status |
+|---|---|---|
+| 0 · Foundation | Multilingual streaming STT, two streams, bake-off harness, governance | ✅ done |
+| 1 · Live capture | Meeting bridge, durable events, stored transcripts, recording consent | next |
+| 2 · Supervision | Dashboard, approval gate, audit log, stop / take over | |
+| 3 · Agents | Arabic translation and suggestions (Azure AI Foundry, EU), private steering | |
+| 4 · Voice + avatar | Personal voice and avatar, runtime consent, spoken disclosure | |
+| 5 · Two meetings | End-to-end dual meetings; post-meeting summaries, actions, objectives | |
+| 6 · Turn-taking | Turn-end prediction in the loop if it beats the baseline; pilot | |
+
+## Responsible by design
+
+- **Disclosed, always.** Wakeel announces itself as an AI at the start of every meeting (EU AI Act Art. 50).
+- **Consent first.** The likeness and voice exist only with the principal's recorded, revocable consent; recording only with every participant's consent; data stays in EU regions (GDPR).
+- **Accountable.** Every AI utterance is logged with who approved it, in an append-only, hash-chained trail.
+- **Never:** emotion recognition, lie detection, accent inference, or cross-meeting identity tracking.
+
+The full set, with the conventions the code follows, is in [docs/PRINCIPLES.md](docs/PRINCIPLES.md).
+
+---
+
+<sub>CYRKIL SASU · Paris. Proprietary; all rights reserved.</sub>

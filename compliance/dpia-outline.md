@@ -33,7 +33,7 @@ New technology (AI-generated likeness and voice), systematic recording of conver
 | R5 | Transcript or recording breach | storage, n8n, logs | encryption at rest, RBAC, minimal n8n data, retention jobs |
 | R6 | Transfer outside the EU | misconfigured region, processor sub-processing | region policy, processor contracts (DPA), review |
 | R7 | Inaccurate transcription or translation misrepresents someone | ASR/MT errors, especially Arabic dialects and code-switching | WER monitoring (`eval/`), human review, corrections |
-| R8 | Function creep to emotion or lie analysis | feature requests | rule 6 in CLAUDE.md, review gate |
+| R8 | Function creep to emotion or lie analysis | feature requests | principle 6 in docs/PRINCIPLES.md, review gate |
 
 ## 4. Measures summary and residual risk
 [table]

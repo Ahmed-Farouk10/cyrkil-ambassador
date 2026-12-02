@@ -19,3 +19,9 @@ models/
 *.mp4
 *.mkv
 *.webm
+
+# AI coding-assistant files (kept locally, not part of the project)
+CLAUDE.md
+AGENTS.md
+.claude/
+.agents/
