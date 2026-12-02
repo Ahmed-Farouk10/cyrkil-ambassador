@@ -168,8 +168,8 @@ async def run(manifest: Path, engine_name: str, fast: bool, concurrency: int) ->
     gate = asyncio.Semaphore(concurrency)
 
     async def one(i: int, item: dict) -> FileResult:
-        audio = load_file(str(manifest.parent / item["audio"]))
-        async with gate:
+        async with gate:  # decode inside the gate: only `concurrency` clips in memory at once
+            audio = load_file(str(manifest.parent / item["audio"]))
 
             async def stamped():
                 async for chunk in paced(audio, realtime=not fast):
