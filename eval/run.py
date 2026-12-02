@@ -104,7 +104,8 @@ def summarize(results: list[FileResult], timed: bool = True) -> list[dict]:
             "files": len(rs),
             "ref_words": words,
             "wer": sum(r.edits for r in rs) / words if words else None,
-            "flicker": sum(r.retracted for r in rs) / final if final else None,
+            # without real-time pacing, partials rarely fire: flicker would read a false 0%
+            "flicker": sum(r.retracted for r in rs) / final if final and timed else None,
             "dropped": sum(r.dropped for r in rs),
             "lag_events": sum(r.lag_events for r in rs),
         }
