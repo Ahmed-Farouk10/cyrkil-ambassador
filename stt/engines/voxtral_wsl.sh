@@ -12,6 +12,8 @@ export PATH="$HOME/.local/bin:$PATH"
 
 case "${1:-}" in
   setup)
+    # Triton / torch.compile build small C launchers at startup, even with --enforce-eager
+    command -v gcc >/dev/null || { apt-get update -qq && apt-get install -y -qq build-essential; }
     command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
     mkdir -p "$ENV_DIR" && cd "$ENV_DIR"
     [ -d .venv ] || uv venv -q --python 3.12 .venv
@@ -21,11 +23,14 @@ case "${1:-}" in
     ;;
   serve)
     . "$ENV_DIR/.venv/bin/activate"
-    # --enforce-eager: torch.compile needs a C compiler that stock WSL Ubuntu lacks; eager is
-    # slower, so Voxtral latency here is an upper bound. Upgrade: apt install build-essential.
-    # 1 h of audio = 45000 tokens (80 ms/token); 2 streams fit in a 64k context budget
+    # shortcut: on 12 GB, KV cache after FP8 weights allows only ~3k tokens per session
+    # (~4 min of audio at 80 ms/token). Fine for bake-off clips; a live 1 h meeting needs
+    # 45000 tokens, i.e. a >=16 GB GPU (or session rollover) before Voxtral can go live.
+    # --enforce-eager: CUDA-graph capture costs ~2.8 GiB, leaving too little KV cache on 12 GB.
+    # Eager is slower, so Voxtral latency from this setup is an upper bound.
     exec vllm serve "$MODEL" \
-      --quantization fp8_per_tensor --max-model-len 65536 --gpu-memory-utilization 0.85 \
+      --quantization fp8_per_tensor --max-model-len "${VOXTRAL_MAX_LEN:-3072}" \
+      --gpu-memory-utilization "${VOXTRAL_GPU_UTIL:-0.95}" \
       --enforce-eager \
       --host 127.0.0.1 --port "$PORT"
     ;;
