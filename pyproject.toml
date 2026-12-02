@@ -39,4 +39,7 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "RUF"]
-ignore = ["S101"]  # asserts are fine in tests and self-checks
+ignore = [
+    "S101",  # asserts are fine in tests and self-checks
+    "RUF001", "RUF003",  # Arabic text is intentional (ambiguous-unicode false positives)
+]

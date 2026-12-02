@@ -2,6 +2,7 @@
 
 import asyncio
 import glob
+import logging
 import math
 import os
 import sys
@@ -13,10 +14,13 @@ from dataclasses import dataclass
 import numpy as np
 
 from stt.agreement import local_agreement
-from stt.engines import frames
-from stt.events import SegmentCommitted, SegmentPartial
+from stt.engines import AudioItem, frames
+from stt.events import SegmentCommitted, SegmentPartial, StreamLagging
+from stt.hallucination import GuardConfig, drop_reason
 from stt.segmenter import SAMPLE_RATE, Segmenter, SegmenterConfig
 from stt.vad import StreamingVAD
+
+log = logging.getLogger("wakeel.stt")
 
 
 def _add_cuda_dlls() -> None:
@@ -35,6 +39,7 @@ class Hypothesis:
     language_prob: float | None
     confidence: float | None
     asr_ms: float
+    dropped: list[str]
 
 
 class WhisperEngine:
@@ -51,13 +56,18 @@ class WhisperEngine:
         segmenter: SegmenterConfig | None = None,
         partial_every_s: float = 1.0,
         hotwords: str | None = None,
+        guards: GuardConfig | None = None,
+        high_water_s: float = 3.0,
     ) -> None:
         self.model_name, self.device, self.compute_type = model, device, compute_type
         self.workers = workers
         self.segmenter_cfg = segmenter or SegmenterConfig()
         self.partial_every_s = partial_every_s
         self.hotwords = hotwords
+        self.guards = guards or GuardConfig()
+        self.high_water_s = high_water_s
         self.errors = 0
+        self.lag_events = 0
 
     def _get_model(self):
         # one model shared by all streams; num_workers lets two transcribe() calls run in parallel
@@ -83,11 +93,23 @@ class WhisperEngine:
             condition_on_previous_text=False,
             hotwords=self.hotwords,
         )
-        segments = list(segments)
-        text = " ".join(s.text.strip() for s in segments).strip()
-        conf = sum(math.exp(s.avg_logprob) for s in segments) / len(segments) if segments else None
+        kept, dropped = [], []
+        for s in segments:
+            conf = math.exp(s.avg_logprob)
+            reason = drop_reason(
+                s.text, info.language, s.no_speech_prob, s.compression_ratio, conf, self.guards
+            )
+            if reason:
+                dropped.append(f"{reason}: {s.text.strip()!r}")
+            else:
+                kept.append((s.text.strip(), conf))
         return Hypothesis(
-            text, info.language, info.language_probability, conf, (time.perf_counter() - t0) * 1e3
+            text=" ".join(t for t, _ in kept).strip(),
+            language=info.language,
+            language_prob=info.language_probability,
+            confidence=sum(c for _, c in kept) / len(kept) if kept else None,
+            asr_ms=(time.perf_counter() - t0) * 1e3,
+            dropped=dropped,
         )
 
     def warmup(self) -> None:
@@ -99,18 +121,30 @@ class WhisperEngine:
             "engine": self.name,
             "model_loaded": WhisperEngine._model is not None,
             "errors": self.errors,
+            "lag_events": self.lag_events,
         }
 
     async def stream_transcribe(
-        self, audio: AsyncIterator[tuple[np.ndarray, float]], stream_id: str, speaker_id: str
-    ) -> AsyncIterator[SegmentPartial | SegmentCommitted]:
+        self, audio: AsyncIterator[AudioItem], stream_id: str, speaker_id: str
+    ) -> AsyncIterator[SegmentPartial | SegmentCommitted | StreamLagging]:
         vad, seg = StreamingVAD(), Segmenter(self.segmenter_cfg)
         base = dict(stream_id=stream_id, speaker_id=speaker_id, engine=self.name)
         step = int(self.partial_every_s * SAMPLE_RATE)
         seq, prev_words, next_partial = 0, [], step
         partial: asyncio.Task | None = None  # at most one partial in flight per stream
+        lagging = False
 
-        async for frame, arrived in frames(audio):
+        async for frame, arrived, backlog in frames(audio):
+            # over the high-water mark: shed partials (never audio) until half of it has drained
+            limit = self.high_water_s / 2 if lagging else self.high_water_s
+            if (backlog > limit) != lagging:
+                lagging = not lagging
+                self.lag_events += lagging
+                yield StreamLagging(
+                    **base, lagging=lagging, backlog_s=backlog, high_water_s=self.high_water_s
+                )
+            if partial and partial.done() and lagging:
+                partial = None  # shed: a stale partial is worse than none while catching up
             if partial and partial.done():
                 words, end_s = partial.result()
                 partial = None
@@ -135,7 +169,7 @@ class WhisperEngine:
                 seq, prev_words, next_partial = seq + 1, [], step
                 continue
             buf = seg.active_audio
-            if buf is not None and len(buf) >= next_partial and partial is None:
+            if buf is not None and len(buf) >= next_partial and partial is None and not lagging:
                 next_partial = len(buf) + step
                 start = seg.active_start_s
                 partial = asyncio.create_task(self._partial_words(buf, start))
@@ -146,7 +180,7 @@ class WhisperEngine:
 
     async def _partial_words(self, buf: np.ndarray, start_s: float) -> tuple[list[str], float]:
         hyp = await asyncio.to_thread(self.transcribe, buf, 1)  # greedy: partials are cheap
-        return hyp.text.split(), start_s + len(buf) / SAMPLE_RATE
+        return hyp.text.split(), start_s + len(buf) / SAMPLE_RATE  # dropped parts never shown
 
     async def _commit(self, s, seq: int, base: dict) -> SegmentCommitted:
         try:
@@ -155,6 +189,10 @@ class WhisperEngine:
             self.errors += 1
             raise
         now = time.monotonic()
+        for d in hyp.dropped:
+            log.warning("dropped %s #%d: %s", base["stream_id"], seq, d)
+        endpointing = _ms(s.close_wall, s.speech_end_wall)
+        compute = _ms(now, s.close_wall)
         return SegmentCommitted(
             **base,
             seq=seq,
@@ -165,6 +203,15 @@ class WhisperEngine:
             language_prob=hyp.language_prob,
             confidence=hyp.confidence,
             asr_ms=hyp.asr_ms,
-            latency_ms=(now - s.speech_end_wall) * 1e3 if s.speech_end_wall else None,
+            endpointing_ms=endpointing,
+            compute_ms=compute,
+            latency_ms=endpointing + compute
+            if endpointing is not None and compute is not None
+            else None,
             forced_cut=s.forced,
+            dropped=hyp.dropped,
         )
+
+
+def _ms(later: float | None, earlier: float | None) -> float | None:
+    return (later - earlier) * 1e3 if later is not None and earlier is not None else None

@@ -6,14 +6,14 @@ Server -> client: JSON SegmentPartial / SegmentCommitted events, then close.
 
 import asyncio
 import os
-import time
-from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import numpy as np
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from stt.engines.whisper import WhisperEngine
+from stt.hallucination import GuardConfig
+from stt.intake import Intake
 from stt.segmenter import SegmenterConfig
 
 
@@ -32,6 +32,12 @@ def engine_from_env() -> WhisperEngine:
             min_speech_ms=int(e("VAD_MIN_SPEECH_MS", "250")),
             max_segment_s=float(e("VAD_MAX_SEGMENT_S", "15")),
         ),
+        guards=GuardConfig(
+            no_speech_prob_max=float(e("STT_NO_SPEECH_PROB_MAX", "0.6")),
+            compression_ratio_max=float(e("STT_COMPRESSION_RATIO_MAX", "2.4")),
+            blocklist_low_conf_max=float(e("STT_BLOCKLIST_LOW_CONF_MAX", "0.6")),
+        ),
+        high_water_s=float(e("STT_HIGH_WATER_S", "3")),
     )
 
 
@@ -50,19 +56,26 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="wakeel-stt", lifespan=lifespan)
 app.state.engine = None  # tests inject a fake engine here
+streams: dict[str, Intake] = {}  # live streams, for the queue-depth metric
 
 
 @app.get("/health")
 def health() -> dict:
-    return get_engine().health()
+    return {
+        **get_engine().health(),
+        "streams": {
+            sid: {"backlog_s": round(i.backlog_s, 3), "max_backlog_s": round(i.max_backlog_s, 3)}
+            for sid, i in streams.items()
+        },
+    }
 
 
 @app.websocket("/ws/transcribe")
 async def transcribe(ws: WebSocket, stream_id: str, speaker_id: str | None = None) -> None:
     await ws.accept()
-    # Unbounded on purpose: live audio is never dropped. Chunks are stamped on receipt, so
-    # latency stays honest even when the engine falls behind.
-    q: asyncio.Queue[tuple[np.ndarray, float] | None] = asyncio.Queue()
+    # Read continuously into a lossless intake: chunks are stamped on receipt, so latency stays
+    # honest and backlog is measured even when the engine falls behind.
+    intake = streams[stream_id] = Intake()
 
     async def reader() -> None:
         try:
@@ -72,25 +85,24 @@ async def transcribe(ws: WebSocket, stream_id: str, speaker_id: str | None = Non
                     break
                 if msg.get("bytes"):
                     pcm = np.frombuffer(msg["bytes"], np.int16).astype(np.float32) / 32768.0
-                    q.put_nowait((pcm, time.monotonic()))
+                    intake.put(pcm)
                 elif msg.get("text") == "end":
                     break
         finally:
-            q.put_nowait(None)
-
-    async def audio() -> AsyncIterator[tuple[np.ndarray, float]]:
-        while (item := await q.get()) is not None:
-            yield item
+            intake.close()
 
     read_task = asyncio.create_task(reader())
     try:
-        async for ev in get_engine().stream_transcribe(audio(), stream_id, speaker_id or stream_id):
+        async for ev in get_engine().stream_transcribe(
+            aiter(intake), stream_id, speaker_id or stream_id
+        ):
             await ws.send_text(ev.model_dump_json())
         await ws.close()
     except (WebSocketDisconnect, RuntimeError):
         pass  # client left mid-stream; its stream state is simply dropped
     finally:
         read_task.cancel()
+        streams.pop(stream_id, None)
 
 
 if __name__ == "__main__":

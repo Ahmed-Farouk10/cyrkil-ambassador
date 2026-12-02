@@ -26,6 +26,7 @@ class Segment:
     end_s: float  # audio time just after the last kept sample
     speech_end_s: float  # audio time where the last non-silent frame ends
     speech_end_wall: float | None  # wall clock when that frame was pushed (for latency)
+    close_wall: float | None  # wall clock of the frame that closed the segment
     audio: np.ndarray = field(repr=False)
     forced: bool = False  # cut by max_segment_s; speech continues in the next segment
 
@@ -42,6 +43,7 @@ class Segmenter:
         self._min_speech = _frames(self.cfg.min_speech_ms)
         self._max = _frames(self.cfg.max_segment_s * 1000)
         self._n = 0  # frames pushed so far
+        self._now: float | None = None
         self._preroll: deque[np.ndarray] = deque(maxlen=self._pad)
         self.active = False
         self._reset_segment(start_frame=0)
@@ -66,6 +68,7 @@ class Segmenter:
         """Feed one FRAME-sample float32 frame and its VAD probability; maybe return a segment."""
         assert frame.shape == (FRAME,), frame.shape
         self._n += 1
+        self._now = now
         if not self.active:
             if prob < self.cfg.threshold:
                 self._preroll.append(frame)
@@ -100,6 +103,7 @@ class Segmenter:
             end_s=(self._start + keep) * FRAME_S,
             speech_end_s=(self._start + len(self._buf) - self._silence) * FRAME_S,
             speech_end_wall=self._speech_end_wall,
+            close_wall=self._now,
             audio=np.concatenate(self._buf[:keep]),
             forced=forced,
         )

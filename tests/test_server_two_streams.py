@@ -26,7 +26,7 @@ def client(monkeypatch):
         # "language" encodes the tone frequency, so each stream's text proves which audio it got
         spectrum = np.abs(np.fft.rfft(audio))
         freq = round(np.argmax(spectrum) * 16000 / len(audio), -1)
-        return Hypothesis(f"tone {freq:.0f}", lang.get(freq, "en"), 0.9, 0.8, 1.0)
+        return Hypothesis(f"tone {freq:.0f}", lang.get(freq, "en"), 0.9, 0.8, 1.0, [])
 
     monkeypatch.setattr(WhisperEngine, "transcribe", fake_transcribe)
     server.app.state.engine = WhisperEngine(
