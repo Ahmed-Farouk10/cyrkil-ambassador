@@ -8,6 +8,7 @@ import time
 import numpy as np
 import websockets
 
+from stt.agreement import retracted_words
 from stt.engines import voxtral
 from stt.engines.voxtral import VoxtralEngine
 from stt.segmenter import SegmenterConfig
@@ -31,7 +32,9 @@ async def fake_vllm(ws):
             loud += np.sqrt(np.mean(pcm**2)) > 0.01
             if loud >= 15:
                 loud, words = 0, words + 1
-                await ws.send(json.dumps({"type": "transcription.delta", "delta": f" w{words}"}))
+                # real vLLM streams sub-word pieces: " wo" + "rd3" style
+                for piece in (f" w{words}", "x", "y"):
+                    await ws.send(json.dumps({"type": "transcription.delta", "delta": piece}))
         elif msg["type"] == "input_audio_buffer.commit" and msg.get("final"):
             await ws.send(json.dumps({"type": "transcription.done", "text": ""}))
 
@@ -64,7 +67,17 @@ def test_voxtral_engine_commits_streamed_text_per_segment(monkeypatch):
     events = asyncio.run(go())
     committed = [e for e in events if e.type == "segment_committed"]
     words = " ".join(c.text for c in committed).split()
-    assert words == [f"w{i}" for i in range(1, len(words) + 1)] and len(words) >= 4
+    assert words == [f"w{i}xy" for i in range(1, len(words) + 1)] and len(words) >= 4
     assert len(committed) >= 2 and committed[0].text  # first utterance got its own text
-    assert all(e.unstable_text == "" for e in events if e.type == "segment_partial")
+    # stable words are never retracted: each partial's stable text extends the previous one
+    for seq in {e.seq for e in events if e.type == "segment_partial"}:
+        stable = [e.stable_text for e in events if e.type == "segment_partial" and e.seq == seq]
+        final = next(c.text for c in committed if c.seq == seq)
+        assert retracted_words([s.split() for s in stable], final.split()) == 0
+    assert all(" " not in e.unstable_text for e in events if e.type == "segment_partial")
     assert all(c.speaker_id == "alice" and c.engine == "voxtral-fp8" for c in committed)
+
+
+def test_split_last_word():
+    assert voxtral.split_last_word(" hello wor") == ("hello", "wor")
+    assert voxtral.split_last_word("") == ("", "")

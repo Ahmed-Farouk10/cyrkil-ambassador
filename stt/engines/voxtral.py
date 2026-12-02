@@ -22,6 +22,13 @@ from stt.segmenter import SAMPLE_RATE, Segmenter, SegmenterConfig
 from stt.vad import StreamingVAD
 
 
+def split_last_word(text: str) -> tuple[str, str]:
+    """(complete words, trailing word that may still grow). Deltas are sub-word pieces and a
+    new word starts with a space, so the last word is complete only once text follows it."""
+    words = text.split()
+    return " ".join(words[:-1]), (words[-1] if words else "")
+
+
 class VoxtralEngine:
     def __init__(
         self,
@@ -87,6 +94,10 @@ class VoxtralEngine:
             def take(until: float | None) -> str:
                 nonlocal used
                 n = len(deltas) if until is None else sum(1 for t, _ in deltas if t <= until)
+                # deltas are sub-word pieces; pieces without a leading space continue the last
+                # word, so never cut a word in half at the cutoff
+                while n < len(deltas) and deltas[n][1][:1] not in ("", " "):
+                    n += 1
                 text, used = "".join(d for _, d in deltas[used:n]), max(used, n)
                 return " ".join(text.split())
 
@@ -135,7 +146,8 @@ class VoxtralEngine:
                     seq, shown, last_end = seq + 1, "", closed.end_s
                 elif new_text.is_set() and seg.active and not lagging:
                     new_text.clear()
-                    pending = " ".join("".join(d for _, d in deltas[used:]).split())
+                    stable, unstable = split_last_word("".join(d for _, d in deltas[used:]))
+                    pending = stable + "|" + unstable
                     if pending != shown:
                         shown = pending
                         yield SegmentPartial(
@@ -143,8 +155,8 @@ class VoxtralEngine:
                             seq=seq,
                             start_s=seg.active_start_s,
                             end_s=seg.active_start_s + len(seg.active_audio) / SAMPLE_RATE,
-                            stable_text=pending,  # append-only: everything shown is final
-                            unstable_text="",
+                            stable_text=stable,  # append-only: complete words never change
+                            unstable_text=unstable,  # last word may still be growing
                         )
 
             await ws.send(json.dumps({"type": "input_audio_buffer.commit", "final": True}))
