@@ -23,7 +23,7 @@ case "${1:-}" in
     . "$ENV_DIR/.venv/bin/activate"
     # 1 h of audio = 45000 tokens (80 ms/token); 2 streams fit in a 64k context budget
     VLLM_DISABLE_COMPILE_CACHE=1 exec vllm serve "$MODEL" \
-      --quantization fp8 --max-model-len 65536 --gpu-memory-utilization 0.85 \
+      --quantization fp8_per_tensor --max-model-len 65536 --gpu-memory-utilization 0.85 \
       --compilation_config '{"cudagraph_mode": "PIECEWISE"}' \
       --host 127.0.0.1 --port "$PORT"
     ;;
