@@ -5,7 +5,9 @@ uv run python -m eval.run eval/data/manifest.jsonl --engine voxtral --concurrenc
 
 Manifest: one JSON object per line
   {"audio": "clips/ar_001.wav", "reference": "...", "language": "ar|fr|en|mixed",
-   "dialect": "egyptian" (optional), "synthetic": false}
+   "dialect": "egyptian" (optional), "tier": "cyrkil-recorded|public-benchmark|synthetic"}
+Tiers are reported separately and never pooled; "synthetic" rows are marked NOT VALID.
+Older manifests with "synthetic": true are read as tier "synthetic".
 Paths are relative to the manifest. Audio is paced in real time unless --fast (WER only:
 latency numbers from --fast runs are meaningless and are not reported).
 """
@@ -22,6 +24,14 @@ from capture.audio import load_file, paced
 from eval.metrics import flicker_counts, p50_p95, wer_counts
 
 SYNTHETIC = "SYNTHETIC — NOT VALID"
+TIERS = ("cyrkil-recorded", "public-benchmark", "synthetic")
+
+
+def tier_of(item: dict) -> str:
+    tier = item.get("tier") or ("synthetic" if item.get("synthetic") else None)
+    if tier not in TIERS:
+        raise ValueError(f"{item.get('audio')}: tier must be one of {TIERS}, got {tier!r}")
+    return tier
 
 
 @dataclass
@@ -29,7 +39,7 @@ class FileResult:
     audio: str
     language: str
     dialect: str | None
-    synthetic: bool
+    tier: str
     reference: str
     hypothesis: str
     edits: int
@@ -61,7 +71,7 @@ def score(item: dict, events: list) -> FileResult:
         audio=item["audio"],
         language=item["language"],
         dialect=item.get("dialect"),
-        synthetic=bool(item.get("synthetic", False)),
+        tier=tier_of(item),
         reference=item["reference"],
         hypothesis=hyp,
         edits=edits,
@@ -78,17 +88,18 @@ def score(item: dict, events: list) -> FileResult:
 
 
 def summarize(results: list[FileResult], timed: bool = True) -> list[dict]:
-    """One row per (language, dialect), plus 'ALL'."""
-    groups: dict[str, list[FileResult]] = defaultdict(list)
+    """One row per (tier, language, dialect), plus an ALL row per tier. Tiers never pool."""
+    groups: dict[tuple[str, str], list[FileResult]] = defaultdict(list)
     for r in results:
-        groups[r.language + (f"/{r.dialect}" if r.dialect else "")].append(r)
-        groups["ALL"].append(r)
+        groups[(r.tier, r.language + (f"/{r.dialect}" if r.dialect else ""))].append(r)
+        groups[(r.tier, "ALL")].append(r)
     rows = []
-    for key in sorted(groups, key=lambda k: (k == "ALL", k)):
-        rs = groups[key]
+    for tier, key in sorted(groups, key=lambda k: (TIERS.index(k[0]), k[1] == "ALL", k[1])):
+        rs = groups[(tier, key)]
         words = sum(r.ref_words for r in rs)
         final = sum(r.final_words for r in rs)
         row = {
+            "tier": tier,
             "group": key,
             "files": len(rs),
             "ref_words": words,
@@ -96,7 +107,6 @@ def summarize(results: list[FileResult], timed: bool = True) -> list[dict]:
             "flicker": sum(r.retracted for r in rs) / final if final else None,
             "dropped": sum(r.dropped for r in rs),
             "lag_events": sum(r.lag_events for r in rs),
-            "synthetic": any(r.synthetic for r in rs),
         }
         if timed:
             for name in ("endpointing_ms", "compute_ms", "latency_ms"):
@@ -113,13 +123,15 @@ def render(rows: list[dict], engine: str, timed: bool) -> str:
         return "-" if v is None else (f"{v:.1%}" if pct else f"{v:.0f}")
 
     lines = [f"engine: {engine}"]
-    if any(r["synthetic"] for r in rows):
-        lines.append(f"!! contains synthetic audio: rows marked {SYNTHETIC}")
     head = f"{'group':<18}{'files':>6}{'words':>7}{'WER':>8}{'flicker':>9}{'drop':>6}"
     if timed:
         head += f"{'endpt p50/p95':>16}{'compute p50/p95':>18}{'total p50/p95':>16}"
-    lines.append(head)
+    tier = None
     for r in rows:
+        if r["tier"] != tier:
+            tier = r["tier"]
+            label = f"{tier}  [{SYNTHETIC}]" if tier == "synthetic" else tier
+            lines += ["", f"== {label}", head]
         line = (
             f"{r['group']:<18}{r['files']:>6}{r['ref_words']:>7}{f(r['wer'], True):>8}"
             f"{f(r['flicker'], True):>9}{r['dropped']:>6}"
@@ -128,8 +140,6 @@ def render(rows: list[dict], engine: str, timed: bool) -> str:
             for name, w in (("endpointing_ms", 16), ("compute_ms", 18), ("latency_ms", 16)):
                 q = r[name]
                 line += f"{f(q['p50']) + '/' + f(q['p95']):>{w}}"
-        if r["synthetic"]:
-            line += f"  [{SYNTHETIC}]"
         lines.append(line)
         if r.get("detected_languages") and r["group"].startswith("mixed"):
             lines.append(f"{'':<18}detected: {r['detected_languages']}")

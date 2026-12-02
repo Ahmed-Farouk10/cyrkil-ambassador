@@ -1,7 +1,8 @@
 import pytest
 
 from eval.metrics import flicker_counts, p50_p95, wer, wer_counts, word_edits
-from eval.run import FileResult, summarize
+from eval.public import sample_fleurs_rows
+from eval.run import FileResult, summarize, tier_of
 
 
 def test_word_edits_sub_del_ins():
@@ -36,28 +37,44 @@ def test_flicker_counts_retracted_stable_words():
     assert flicker_counts([], "anything at all") == (0, 3)
 
 
-def fr(lang, edits, words, synthetic=False, dialect=None, lat=(), det=()):
+def fr(lang, edits, words, tier="public-benchmark", dialect=None, lat=(), det=()):
     return FileResult(
-        audio="x", language=lang, dialect=dialect, synthetic=synthetic, reference="",
+        audio="x", language=lang, dialect=dialect, tier=tier, reference="",
         hypothesis="", edits=edits, ref_words=words, retracted=0, final_words=words,
         endpointing_ms=[500.0] * len(lat), compute_ms=[v - 500 for v in lat],
         latency_ms=list(lat), detected=list(det),
     )  # fmt: skip
 
 
-def test_summarize_is_corpus_level_per_group_and_flags_synthetic():
+def test_summarize_is_corpus_level_per_group_and_keeps_tiers_apart():
     rows = summarize(
         [
             fr("ar", 1, 10, dialect="egyptian", lat=[800, 900]),
             fr("ar", 3, 10, dialect="egyptian", lat=[1000]),
-            fr("en", 0, 5, synthetic=True, lat=[700]),
+            fr("en", 0, 5, tier="synthetic", lat=[700]),
             fr("mixed", 2, 8, lat=[900], det=["fr", "ar", "fr"]),
         ]
     )
-    by = {r["group"]: r for r in rows}
-    assert by["ar/egyptian"]["wer"] == pytest.approx(4 / 20)  # corpus, not mean of files
-    assert by["ar/egyptian"]["latency_ms"]["p50"] == 900
-    assert by["en"]["synthetic"] and not by["ar/egyptian"]["synthetic"]
-    assert by["mixed"]["detected_languages"] == {"fr": 2, "ar": 1}
-    assert by["ALL"]["wer"] == pytest.approx(6 / 33) and by["ALL"]["synthetic"]
-    assert rows[-1]["group"] == "ALL"
+    by = {(r["tier"], r["group"]): r for r in rows}
+    pub = "public-benchmark"
+    assert by[(pub, "ar/egyptian")]["wer"] == pytest.approx(4 / 20)  # corpus, not file mean
+    assert by[(pub, "ar/egyptian")]["latency_ms"]["p50"] == 900
+    assert by[(pub, "mixed")]["detected_languages"] == {"fr": 2, "ar": 1}
+    assert by[(pub, "ALL")]["wer"] == pytest.approx(6 / 28)  # synthetic not pooled in
+    assert by[("synthetic", "ALL")]["ref_words"] == 5
+    assert [r["tier"] for r in rows] == [pub] * 3 + ["synthetic"] * 2  # tier order, ALL last
+
+
+def test_tier_validation():
+    assert tier_of({"synthetic": True}) == "synthetic"
+    assert tier_of({"tier": "cyrkil-recorded"}) == "cyrkil-recorded"
+    with pytest.raises(ValueError):
+        tier_of({"audio": "x.wav"})  # no silent default: every clip must say where it's from
+
+
+def test_fleurs_sampling_is_reproducible_and_one_per_sentence():
+    rows = [[str(i // 2), f"{i}.wav", "t", "t", "", str(16000 * 60), "M"] for i in range(40)]
+    a, b = sample_fleurs_rows(rows, 5, seed=13), sample_fleurs_rows(list(reversed(rows)), 5, 13)
+    assert a == b and len(a) == 5  # 1 min each; tsv order does not matter
+    assert len({r[0] for r in a}) == 5  # distinct sentences
+    assert sample_fleurs_rows(rows, 5, seed=14) != a
