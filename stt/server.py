@@ -14,9 +14,9 @@ from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
 
 import numpy as np
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 
-from stt.auth import MIN_SECRET_CHARS, STREAM, AuthError, Claims, verify_token
+from stt.auth import DIAG, MIN_SECRET_CHARS, STREAM, AuthError, Claims, verify_token
 from stt.engines.whisper import WhisperEngine
 from stt.hallucination import GuardConfig
 from stt.intake import Intake
@@ -125,6 +125,17 @@ owners: dict[str, str] = {}  # stream id -> client id, for the per-client cap
 
 @app.get("/health")
 def health() -> dict:
+    return {"status": "ok"}  # public: liveness only, nothing about engines or streams
+
+
+@app.get("/internal/diagnostics")
+def diagnostics(authorization: str | None = Header(None)) -> dict:
+    try:
+        verify_token(get_cfg().secret, _bearer(authorization), DIAG)
+    except AuthError as e:
+        raise HTTPException(
+            401, "diagnostics token required", {"WWW-Authenticate": "Bearer"}
+        ) from e
     return {
         **get_engine().health(),
         "streams": {
