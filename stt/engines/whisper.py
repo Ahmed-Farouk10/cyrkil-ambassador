@@ -134,49 +134,53 @@ class WhisperEngine:
         partial: asyncio.Task | None = None  # at most one partial in flight per stream
         lagging = False
 
-        async for frame, arrived, backlog in frames(audio):
-            # over the high-water mark: shed partials (never audio) until half of it has drained
-            limit = self.high_water_s / 2 if lagging else self.high_water_s
-            if (backlog > limit) != lagging:
-                lagging = not lagging
-                self.lag_events += lagging
-                yield StreamLagging(
-                    **base, lagging=lagging, backlog_s=backlog, high_water_s=self.high_water_s
-                )
-            if partial and partial.done() and lagging:
-                partial = None  # shed: a stale partial is worse than none while catching up
-            if partial and partial.done():
-                words, end_s = partial.result()
-                partial = None
-                stable, unstable = local_agreement(prev_words, words)
-                prev_words = words
-                yield SegmentPartial(
-                    **base,
-                    seq=seq,
-                    start_s=seg.active_start_s,
-                    end_s=end_s,
-                    stable_text=" ".join(stable),
-                    unstable_text=" ".join(unstable),
-                )
-            closed = seg.push(frame, vad(frame), now=arrived)
-            if closed:
-                if partial:
-                    partial.cancel()  # its hypothesis belongs to the segment being closed
+        try:
+            async for frame, arrived, backlog in frames(audio):
+                # over the high-water mark: shed partials (never audio) until half of it has drained
+                limit = self.high_water_s / 2 if lagging else self.high_water_s
+                if (backlog > limit) != lagging:
+                    lagging = not lagging
+                    self.lag_events += lagging
+                    yield StreamLagging(
+                        **base, lagging=lagging, backlog_s=backlog, high_water_s=self.high_water_s
+                    )
+                if partial and partial.done() and lagging:
+                    partial = None  # shed: a stale partial is worse than none while catching up
+                if partial and partial.done():
+                    words, end_s = partial.result()
                     partial = None
-                # shortcut: final ASR runs inline, so this stream's VAD waits meanwhile
-                # (audio queues upstream, none lost); move to a task if latency suffers
+                    stable, unstable = local_agreement(prev_words, words)
+                    prev_words = words
+                    yield SegmentPartial(
+                        **base,
+                        seq=seq,
+                        start_s=seg.active_start_s,
+                        end_s=end_s,
+                        stable_text=" ".join(stable),
+                        unstable_text=" ".join(unstable),
+                    )
+                closed = seg.push(frame, vad(frame), now=arrived)
+                if closed:
+                    if partial:
+                        partial.cancel()  # its hypothesis belongs to the segment being closed
+                        partial = None
+                    # shortcut: final ASR runs inline, so this stream's VAD waits meanwhile
+                    # (audio queues upstream, none lost); move to a task if latency suffers
+                    yield await self._commit(closed, seq, base)
+                    seq, prev_words, next_partial = seq + 1, [], step
+                    continue
+                buf = seg.active_audio
+                if buf is not None and len(buf) >= next_partial and partial is None and not lagging:
+                    next_partial = len(buf) + step
+                    start = seg.active_start_s
+                    partial = asyncio.create_task(self._partial_words(buf, start))
+            if partial:
+                partial.cancel()
+            if closed := seg.flush():
                 yield await self._commit(closed, seq, base)
-                seq, prev_words, next_partial = seq + 1, [], step
-                continue
-            buf = seg.active_audio
-            if buf is not None and len(buf) >= next_partial and partial is None and not lagging:
-                next_partial = len(buf) + step
-                start = seg.active_start_s
-                partial = asyncio.create_task(self._partial_words(buf, start))
-        if partial:
-            partial.cancel()
-        if closed := seg.flush():
-            yield await self._commit(closed, seq, base)
+        finally:  # also runs on aclose(): a dropped client must not leak its in-flight partial
+            if partial:
+                partial.cancel()
 
     async def _partial_words(self, buf: np.ndarray, start_s: float) -> tuple[list[str], float]:
         hyp = await asyncio.to_thread(self.transcribe, buf, 1)  # greedy: partials are cheap

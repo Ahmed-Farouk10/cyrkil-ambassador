@@ -10,7 +10,7 @@ browsers may only connect from an allow-listed Origin. The stream id comes from 
 import asyncio
 import logging
 import os
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
 
 import numpy as np
@@ -35,6 +35,9 @@ class ServerConfig:
     tls_cert: str | None
     tls_key: str | None
     allow_insecure: bool
+    max_connections: int = 25
+    max_per_client: int = 4
+    idle_timeout_s: float = 30.0
 
     @classmethod
     def from_env(cls) -> "ServerConfig":
@@ -48,6 +51,9 @@ class ServerConfig:
             tls_cert=e("STT_TLS_CERT") or None,
             tls_key=e("STT_TLS_KEY") or None,
             allow_insecure=e("STT_ALLOW_INSECURE") == "1",
+            max_connections=int(e("STT_MAX_CONNECTIONS", "25")),
+            max_per_client=int(e("STT_MAX_PER_CLIENT", "4")),
+            idle_timeout_s=float(e("STT_IDLE_TIMEOUT_S", "30")),
         )
 
 
@@ -114,6 +120,7 @@ app = FastAPI(title="wakeel-stt", lifespan=lifespan)
 app.state.engine = None  # tests inject a fake engine here
 app.state.cfg = None  # read from the environment on first use; tests reset it
 streams: dict[str, Intake] = {}  # live streams, for the queue-depth metric
+owners: dict[str, str] = {}  # stream id -> client id, for the per-client cap
 
 
 @app.get("/health")
@@ -145,7 +152,12 @@ def _admit(
         raise AuthError("stream ids are server-issued; the client may not choose one")
     if claims.stream_id in streams:
         raise AuthError(f"stream {claims.stream_id} is already active")
+    if len(streams) >= cfg.max_connections:
+        raise AuthError(f"at capacity ({cfg.max_connections} connections)")
+    if sum(1 for c in owners.values() if c == claims.client) >= cfg.max_per_client:
+        raise AuthError(f"client {claims.client!r} at capacity ({cfg.max_per_client})")
     intake = streams[claims.stream_id] = Intake()
+    owners[claims.stream_id] = claims.client
     return claims, intake
 
 
@@ -169,6 +181,7 @@ async def transcribe(
         await _serve(ws, intake, stream_id, speaker_id)
     finally:
         streams.pop(stream_id, None)
+        owners.pop(stream_id, None)
 
 
 async def _serve(ws: WebSocket, intake: Intake, stream_id: str, speaker_id: str) -> None:
@@ -177,7 +190,13 @@ async def _serve(ws: WebSocket, intake: Intake, stream_id: str, speaker_id: str)
     async def reader() -> None:
         try:
             while True:
-                msg = await ws.receive()
+                try:
+                    msg = await asyncio.wait_for(ws.receive(), get_cfg().idle_timeout_s)
+                except TimeoutError:
+                    log.warning(
+                        "stream %s idle for %ss: closing", stream_id, get_cfg().idle_timeout_s
+                    )
+                    break
                 if msg["type"] == "websocket.disconnect":
                     break
                 if msg.get("bytes"):
@@ -190,8 +209,10 @@ async def _serve(ws: WebSocket, intake: Intake, stream_id: str, speaker_id: str)
 
     read_task = asyncio.create_task(reader())
     try:
-        async for ev in get_engine().stream_transcribe(aiter(intake), stream_id, speaker_id):
-            await ws.send_text(ev.model_dump_json())
+        events = get_engine().stream_transcribe(aiter(intake), stream_id, speaker_id)
+        async with aclosing(events):  # a dropped client must also release the engine's stream
+            async for ev in events:
+                await ws.send_text(ev.model_dump_json())
         await ws.close()
     except (WebSocketDisconnect, RuntimeError):
         pass  # client left mid-stream; its stream state is simply dropped
