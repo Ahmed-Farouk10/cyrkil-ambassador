@@ -2,6 +2,13 @@
 
 Wakeel speaks in someone's name, with their face and voice. That only works if a few things are true every single time, not most of the time. This page lists them. When a feature, a deadline or a shortcut conflicts with one of these, the principle wins, and we stop and talk about it.
 
+## Four principles
+
+1. **Decisions stay with the founder.** Wakeel may answer from approved knowledge but cannot commit the company. One server-side component, the approval gate, is the only path to a committal answer, and identity comes from the authenticated session, never from the client. This is enforced in code, not in a model's instructions.
+2. **Presence is always disclosed.** Wakeel joins under a name that says what it is and states it at the start of every meeting. The founder's voice and likeness are used only with recorded, revocable consent.
+3. **Company data stays under company control.** Local by default; a hosted service only where it measurably does better and its data handling meets the conditions in the proposal. Each meeting sees only the knowledge cleared for it.
+4. **Every claim must be checkable.** Capabilities come with acceptance tests ([ACCEPTANCE.md](ACCEPTANCE.md)) and every quality figure with its evidence ([CLAIMS.md](CLAIMS.md)).
+
 ## Non-negotiables
 
 1. **Consent for likeness.** The avatar and voice exist only with the principal's recorded, revocable consent ([consent form](../compliance/principal-consent-form.md)). Revoking it disables both immediately.
@@ -24,7 +31,7 @@ Wakeel speaks in someone's name, with their face and voice. That only works if a
 
 - **Python 3.12 with [uv](https://docs.astral.sh/uv/).** Run tools as `uv run python -m <tool>`; on some locked-down Windows machines the venv's `.exe` shims are blocked.
 - **Lint and test before every commit.** `ruff check` and `ruff format` (line length 100), plus `pytest`. Tests that need a GPU are marked `gpu` and skipped by default.
-- **Small commits**, one concern each.
+- **Small commits**, one concern each. A security property gets its failing test committed before the fix.
 - **Audio format.** Audio is 16 kHz mono: int16 on the wire, float32 in code. Times are seconds, either audio time or `time.monotonic()` wall time, never mixed.
 - **No media or models in git.** Audio, video, models and datasets live in the ignored `eval/data/` and `research/turn_taking/data/` folders.
 - **Local services** come from `docker compose up -d` (project `wakeel`). Postgres listens on 5433.

@@ -1,0 +1,9 @@
+# Keep the default rules; only allow the sha256 digests recorded in evidence bundles
+# (run.json lists model files such as "tokenizer.json": "<64 hex>", which the generic rule mistakes for a key).
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "sha256 digests in evidence bundles"
+paths = ['''eval/evidence/runs/[^/]+/run\.json''']
+regexes = ['''"[\w.\-]+": "[0-9a-f]{64}"''']

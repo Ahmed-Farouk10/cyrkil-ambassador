@@ -1,0 +1,198 @@
+{
+ "schema": 1,
+ "run_id": "whisper-fleurs-fast-20261205",
+ "started_utc": "2026-12-05T07:20:40.824871+00:00",
+ "finished_utc": "2026-12-05T07:27:02.320909+00:00",
+ "wall_s": 381.5,
+ "command": [
+  "D:\\Work\\cyrkil-ambassador\\eval\\run.py",
+  "eval/data/public/fleurs/manifest.jsonl",
+  "--engine",
+  "whisper",
+  "--concurrency",
+  "2",
+  "--fast",
+  "--evidence",
+  "eval/evidence/runs/whisper-fleurs-fast-20261205"
+ ],
+ "run": {
+  "fast": true,
+  "concurrency": 2,
+  "paced_realtime": false
+ },
+ "engine": {
+  "name": "whisper",
+  "config": {
+   "model_name": "large-v3-turbo",
+   "device": "cuda",
+   "compute_type": "int8",
+   "workers": 2,
+   "segmenter_cfg": {
+    "threshold": 0.5,
+    "neg_threshold": 0.35,
+    "min_silence_ms": 500,
+    "speech_pad_ms": 100,
+    "min_speech_ms": 250,
+    "max_segment_s": 15.0
+   },
+   "partial_every_s": 1.0,
+   "hotwords": null,
+   "guards": {
+    "no_speech_prob_max": 0.6,
+    "compression_ratio_max": 2.4,
+    "blocklist_low_conf_max": 0.6
+   },
+   "high_water_s": 3.0
+  }
+ },
+ "model": {
+  "id": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+  "revision": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+  "files_sha256": {
+   "config.json": "b0253ea6c0d3bea6b1e19e91a02acfd3b53f4467362efcb5a3e6b16c9b3a9b7e",
+   "model.bin": "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da",
+   "preprocessor_config.json": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+   "tokenizer.json": "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd",
+   "vocabulary.json": "c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1"
+  }
+ },
+ "dataset": {
+  "manifest": "manifest.jsonl",
+  "manifest_sha256": "94b6a4d37f57b045f2ad40deef99b952071e365e659bafa0d877dd02dea27774",
+  "meta": {
+   "dataset": "google/fleurs",
+   "revision": "70bb2e84b976b7e960aa89f1c648e09c59f894dd",
+   "split": "test",
+   "configs": [
+    "ar_eg",
+    "fr_fr",
+    "en_us"
+   ],
+   "minutes_per_config": 30.0,
+   "seed": 13,
+   "license": "CC-BY-4.0"
+  },
+  "files": 520,
+  "files_digest_sha256": "047b31e5c9ece32f95a64e7dfa489f2b3e1923a967ebe7805eb5c173a1f0fedd"
+ },
+ "environment": {},
+ "git": {
+  "commit": "3fa13a6eeb3f7ba1f10b4ad2cdd635d803de1e85",
+  "dirty": false
+ },
+ "packages": {
+  "faster-whisper": "1.2.1",
+  "ctranslate2": "4.9.1",
+  "av": "18.1.1",
+  "numpy": "2.5.5",
+  "onnxruntime": "1.32.0",
+  "websockets": "17.4",
+  "pydantic": "2.14.4"
+ },
+ "hardware": {
+  "os": "Windows-11-10.0.26300-SP0",
+  "python": "3.12.15",
+  "cpu": "Intel64 Family 6 Model 198 Stepping 2, GenuineIntel",
+  "cpu_threads": 20,
+  "ram_gib": 23.4,
+  "gpus": [
+   {
+    "name": "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+    "memory_mib": 12227,
+    "driver": "616.87"
+   }
+  ]
+ },
+ "gpu_memory": {
+  "baseline_mib": 0,
+  "peak_mib": 1728,
+  "growth_mib": 1728,
+  "note": "whole-GPU memory.used sampled at 1 Hz; growth includes the model load and any other process that started during the run"
+ },
+ "utterances_sha256": "13444050636f4afdda9f3e2af9c59a94e6486b2c3e07682d0baa42bbbb08c809",
+ "summary": [
+  {
+   "tier": "public-benchmark",
+   "group": "ar/msa-read",
+   "utterances": 166,
+   "ref_words": 3091,
+   "wer": 0.1054674862504044,
+   "ref_chars": 17882,
+   "cer": 0.029582820713566715
+  },
+  {
+   "tier": "public-benchmark",
+   "group": "en",
+   "utterances": 183,
+   "ref_words": 4114,
+   "wer": 0.049586776859504134,
+   "ref_chars": 23558,
+   "cer": 0.024110705492826217
+  },
+  {
+   "tier": "public-benchmark",
+   "group": "fr",
+   "utterances": 171,
+   "ref_words": 4573,
+   "wer": 0.062103651869669804,
+   "ref_chars": 26151,
+   "cer": 0.02179648961798784
+  },
+  {
+   "tier": "public-benchmark",
+   "group": "ALL",
+   "utterances": 520,
+   "ref_words": 11778,
+   "wer": 0.06911190354898965,
+   "ref_chars": 67591,
+   "cer": 0.024663046855350566
+  }
+ ],
+ "run_summary": [
+  {
+   "tier": "public-benchmark",
+   "group": "ar/msa-read",
+   "files": 166,
+   "ref_words": 3091,
+   "wer": 0.1054674862504044,
+   "flicker": null,
+   "dropped": 0,
+   "lag_events": 0
+  },
+  {
+   "tier": "public-benchmark",
+   "group": "en",
+   "files": 183,
+   "ref_words": 4114,
+   "wer": 0.049586776859504134,
+   "flicker": null,
+   "dropped": 0,
+   "lag_events": 0
+  },
+  {
+   "tier": "public-benchmark",
+   "group": "fr",
+   "files": 171,
+   "ref_words": 4573,
+   "wer": 0.062103651869669804,
+   "flicker": null,
+   "dropped": 0,
+   "lag_events": 0
+  },
+  {
+   "tier": "public-benchmark",
+   "group": "ALL",
+   "files": 520,
+   "ref_words": 11778,
+   "wer": 0.06911190354898965,
+   "flicker": null,
+   "dropped": 0,
+   "lag_events": 0,
+   "detected_languages": {
+    "ar": 188,
+    "fr": 189,
+    "en": 208
+   }
+  }
+ ]
+}

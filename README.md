@@ -7,9 +7,9 @@
 [![ci](https://github.com/Ahmed-Farouk10/cyrkil-ambassador/actions/workflows/ci.yml/badge.svg)](https://github.com/Ahmed-Farouk10/cyrkil-ambassador/actions/workflows/ci.yml)
 ![python](https://img.shields.io/badge/python-3.12-blue)
 ![status](https://img.shields.io/badge/phase-0%20complete-success)
-![tests](https://img.shields.io/badge/tests-74%20passing-brightgreen)
+![tests](https://img.shields.io/badge/tests-passing-brightgreen)
 
-[Proposal (PDF)](docs/proposal/wakeel-proposal.pdf) · [Principles](docs/PRINCIPLES.md) · [Claims & evidence](docs/CLAIMS.md) · [Architecture decisions](docs/adr/) · [Evaluation datasets](eval/DATASETS.md) · [Compliance drafts](compliance/)
+[Principles](docs/PRINCIPLES.md) · [Acceptance tests](docs/ACCEPTANCE.md) · [Claims & evidence](docs/CLAIMS.md) · [Architecture decisions](docs/adr/) · [Evaluation datasets](eval/DATASETS.md) · [Compliance drafts](compliance/)
 
 </div>
 
@@ -26,14 +26,14 @@ Wakeel is built for the middle ground. It joins meetings as a **disclosed** AI d
 
 ## Where it stands
 
-Phase 0 builds and measures the foundation everything else depends on: **real-time multilingual speech recognition that is fast, honest about its errors, and measured on real data**.
+Stage 1 starts with the foundation everything else depends on: **real-time multilingual speech recognition that is fast, honest about its errors, and measured on real data**.
 
 | | Result | Evidence |
 |---|---|---|
 | Accuracy, FLEURS public benchmark (≈30 min per language) | Whisper large-v3-turbo **6.9 %** WER overall (AR 10.5 · FR 6.2 · EN 5.0) | ✅ [evidence bundle](eval/evidence/runs/whisper-fleurs-fast-20261205/) |
 | Two meetings at once | Two independent streams, one shared GPU model · **1.7 GB** peak VRAM on a laptop RTX 5070 Ti (12 GB) | ✅ same bundle |
 | Service security | Signed-token WebSocket auth, origin allow-list, server-issued stream ids, connection caps, authenticated diagnostics | ✅ [tests](tests/test_server_security.py) |
-| Engineering | 74 tests, typed and versioned events, ADRs, CI, compliance templates | ✅ `pytest` · CI |
+| Engineering | Automated tests, typed and versioned events, ADRs, CI, compliance templates | ✅ `pytest` · CI |
 | Live mic test (principal's own voice, AR / FR / EN) | Correct language on every sentence · 750–950 ms from end of speech to final text | ⚠️ unverified: one manual session, not recorded |
 | Second engine, Voxtral Realtime (FP8, local vLLM) | 10.8 % WER · 0 % flicker (append-only) · 718 ms p50 end-of-speech → text | ⚠️ unverified: earlier run, no saved record |
 
@@ -45,26 +45,25 @@ Every claim and its evidence (or why it is unverified) is listed in [docs/CLAIMS
 
 ```mermaid
 flowchart LR
-    M["Meeting A / B<br/>(Meet, Teams)"] --> B["Presence bridge<br/>audio in · voice/video out"]
-    B --> F["Audio front-end<br/>denoise · echo-cancel · VAD"]
-    F --> R["Recognition<br/>Whisper ⇄ Voxtral<br/>language routing"]
-    R --> T["Turn-taking<br/>endpointing · barge-in<br/>V-JEPA predictor"]
-    R --> A["Meeting agent<br/>Arabic translation<br/>suggested reply"]
-    A --> MEM["Memory<br/>working · episodic"]
-    D["Principal dashboard<br/>two panes · RTL"] <--> G
-    A --> G{{"Approval gate<br/>+ hash-chained audit"}}
-    G -->|approved only| V["Voice + avatar<br/>consent-checked"]
-    T -. can always silence .-> V
-    V --> B
-    MEM --> P["Post-meeting<br/>summary · actions · objectives"]
+    P["Meeting platform<br/>Teams · Zoom · Meet"] --> C["Connector<br/>audio · roster · output"]
+    C --> S["Speech + identity<br/>who said what"]
+    S --> U["Understanding<br/>addressed to Wakeel?"]
+    K["Knowledge base<br/>scoped to the meeting"] --> U
+    U --> G{{"Approval gate<br/>founder's console"}}
+    G -->|approved only| V["Voice + avatar<br/>consented"]
+    V --> C
+    U --> D["Meeting dashboard<br/>after the meeting"]
+    D --> X["Company systems<br/>projects · tasks"]
 
     classDef built fill:#d8f3dc,stroke:#2d6a4f;
-    class F,R built;
+    class S built;
 ```
 
-<sub>Green = built and measured in Phase 0. The rest is designed in the [proposal](docs/proposal/wakeel-proposal.pdf) and phased in the roadmap below.</sub>
+<sub>Green = built: the speech layer (recognition, with its security baseline). Identity, the connector and everything to its right are planned in the stages below.</sub>
 
-Every meeting runs its **own** pipeline: its own capture, recognition state, agent context, memory namespace and approval queue. Only stateless, thread-safe resources are shared (the GPU model, the event bus), so a problem in one meeting cannot stall or leak into the other.
+Every meeting runs its **own** pipeline. Only stateless resources are shared (the speech and language models), so a fault or heavy load in one meeting cannot affect another.
+
+**Four principles** ([details](docs/PRINCIPLES.md)): decisions stay with the founder (one approval gate, identity from the session); presence is always disclosed; company data stays under company control; every claim must be checkable ([claims](docs/CLAIMS.md), [acceptance tests](docs/ACCEPTANCE.md)).
 
 ## Engineering decisions worth a look
 
@@ -90,7 +89,7 @@ Requirements: Windows 11 or Linux, Python 3.12 with [uv](https://docs.astral.sh/
 uv sync                                    # env + CUDA libraries (cuBLAS / cuDNN wheels)
 cp .env.example .env                       # set POSTGRES_PASSWORD and N8N_ENCRYPTION_KEY
 docker compose up -d                       # redis :6379 · postgres :5433 · n8n :5678 (localhost only)
-uv run python -m pytest -q                 # 74 tests, no GPU needed
+uv run python -m pytest -q                 # the test suite, no GPU needed
 ```
 
 **Talk to it** (one WebSocket = one participant track; run two clients for two meetings):
@@ -127,32 +126,32 @@ uv run python -m eval.run eval/data/public/fleurs/manifest.jsonl --engine voxtra
 | Path | What's inside |
 |---|---|
 | [`stt/`](stt/) | Segmenter state machine, streaming Silero VAD (no torch), Whisper and Voxtral engines, hallucination guards, lossless intake, WebSocket server and client |
-| [`eval/`](eval/) | WER / flicker / latency harness; tiers `cyrkil-recorded` · `public-benchmark` · `synthetic`, never pooled; [dataset licences](eval/DATASETS.md) |
+| [`eval/`](eval/) | WER / CER / flicker / latency harness, [evidence bundles](eval/evidence/) and `reproduce.sh`; tiers `cyrkil-recorded` · `public-benchmark` · `synthetic`, never pooled; [dataset licences](eval/DATASETS.md) |
 | [`research/turn_taking/`](research/turn_taking/) | Consent-first protocol for a V-JEPA 2.1 + prosody turn-end predictor: auto-labeller, correction CLI, target definition |
 | [`compliance/`](compliance/) | Consent form, disclosure lines (EN / FR / AR), recording notice, DPIA outline (drafts for legal review) |
 | [`capture/`](capture/) | Audio sources: files paced in real time, microphones |
-| [`docs/`](docs/) | [Principles](docs/PRINCIPLES.md), [ADRs](docs/adr/) and the [technical proposal](docs/proposal/wakeel-proposal.pdf) |
+| [`docs/`](docs/) | [Principles](docs/PRINCIPLES.md), [acceptance tests](docs/ACCEPTANCE.md), [claims](docs/CLAIMS.md), [ADRs](docs/adr/) |
 
-## Roadmap
+## Delivery stages
 
-| Phase | Outcome | Status |
+Each stage is usable on its own and ends in a decision. Durations are estimates for one engineer.
+
+| Stage | Scope | Status |
 |---|---|---|
-| 0 · Foundation | Multilingual streaming STT, two streams, bake-off harness, governance | ✅ done |
-| 1 · Live capture | Meeting bridge, durable events, stored transcripts, recording consent | next |
-| 2 · Supervision | Dashboard, approval gate, audit log, stop / take over | |
-| 3 · Agents | Arabic translation and suggestions (Azure AI Foundry, EU), private steering | |
-| 4 · Voice + avatar | Personal voice and avatar, runtime consent, spoken disclosure | |
-| 5 · Two meetings | End-to-end dual meetings; post-meeting summaries, actions, objectives | |
-| 6 · Turn-taking | Turn-end prediction in the loop if it beats the baseline; pilot | |
+| 1 · Foundation (~6 wks) | Security baseline · connector for the main platform · speech and identity · reproducible evaluation on consented recordings | 🟡 security baseline ✅ · speech ✅ · reproducible evaluation ✅ on public data · connector, identity and consented recordings ⬜ |
+| 2 · Copilot and dashboard (~6 wks) | Founder's console with transcript, translation and suggested replies · meeting dashboard · task integration | ⬜ |
+| 3 · Knowledge and answers (~8 wks) | Scoped knowledge base · company integrations · supervised answers in a standard voice | ⬜ |
+| 4 · Voice and avatar | Personal voice and avatar, after consent and Microsoft's approval | ⬜ |
+| 5 · Two meetings | Simultaneous meetings from one console | ⬜ |
+
+Acceptance status per capability: [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
 
 ## Responsible by design
 
 - **Disclosed, always.** Wakeel announces itself as an AI at the start of every meeting (EU AI Act Art. 50).
-- **Consent first.** The likeness and voice exist only with the principal's recorded, revocable consent; recording only with every participant's consent; data stays in EU regions (GDPR).
-- **Accountable.** Every AI utterance is logged with who approved it, in an append-only, hash-chained trail.
-- **Never:** emotion recognition, lie detection, accent inference, or cross-meeting identity tracking.
-
-The full set, with the conventions the code follows, is in [docs/PRINCIPLES.md](docs/PRINCIPLES.md).
+- **Consent first.** Likeness and voice only with the founder's recorded, revocable consent; recording only with every participant's consent; EU data (GDPR).
+- **Accountable.** Every AI utterance is logged with who approved it in an append-only, hash-chained trail (stage 2).
+- **Never:** emotion recognition, lie detection, accent inference, or identity tracking across meetings without opt-in consent.
 
 ---
 
