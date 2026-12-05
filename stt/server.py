@@ -151,7 +151,7 @@ def _bearer(authorization: str | None) -> str | None:
 
 
 def _admit(
-    ws: WebSocket, token: str | None, claimed_stream_id: str | None
+    ws: WebSocket, token: str | None, claimed_stream_id: str | None, claimed_speaker_id: str | None
 ) -> tuple[Claims, Intake]:
     """Authenticate and register the stream in one synchronous step, so two connections can never
     both pass the duplicate check. Raises AuthError; nothing is registered in that case."""
@@ -161,6 +161,8 @@ def _admit(
     claims = verify_token(cfg.secret, _bearer(ws.headers.get("authorization")) or token, STREAM)
     if claimed_stream_id not in (None, claims.stream_id):
         raise AuthError("stream ids are server-issued; the client may not choose one")
+    if claimed_speaker_id not in (None, claims.client):
+        raise AuthError("identity comes from the token; the client may not claim another")
     if claims.stream_id in streams:
         raise AuthError(f"stream {claims.stream_id} is already active")
     if len(streams) >= cfg.max_connections:
@@ -175,18 +177,18 @@ def _admit(
 @app.websocket("/ws/transcribe")
 async def transcribe(
     ws: WebSocket,
-    speaker_id: str | None = None,
+    speaker_id: str | None = None,  # accepted only to be checked against the token
     token: str | None = None,
     stream_id: str | None = None,  # accepted only to be checked against the token's
 ) -> None:
     try:
-        claims, intake = _admit(ws, token, stream_id)
+        claims, intake = _admit(ws, token, stream_id, speaker_id)
     except AuthError as e:
         log.warning("ws rejected from %s: %s", ws.client.host if ws.client else "?", e)
         await ws.close(code=1008)  # before accept: the handshake fails with HTTP 403
         return
     stream_id = claims.stream_id
-    speaker_id = (speaker_id or claims.client)[:64]
+    speaker_id = claims.client
     try:
         await ws.accept()
         await _serve(ws, intake, stream_id, speaker_id)

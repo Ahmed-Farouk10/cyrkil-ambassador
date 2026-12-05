@@ -1,7 +1,7 @@
 """CLI: stream a file or a microphone to the STT service and print events.
 
 export STT_TOKEN=$(STT_AUTH_SECRET=... python -m stt.auth issue --client alice)
-uv run python -m stt.client --file talk.wav --speaker-id alice
+uv run python -m stt.client --file talk.wav
 uv run python -m stt.client --device 1
 uv run python -m stt.client --list-devices
 """

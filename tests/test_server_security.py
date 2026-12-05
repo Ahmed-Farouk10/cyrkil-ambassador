@@ -78,11 +78,11 @@ def mint(client_id="alice", *, scope="stream", ttl_s=60, secret=SECRET) -> str:
     return issue_token(secret, client=client_id, scope=scope, ttl_s=ttl_s)
 
 
-def connect(client, token=None, *, origin=None, header=False, speaker="alice", stream_id=None):
+def connect(client, token=None, *, origin=None, header=False, speaker=None, stream_id=None):
     headers = {}
     if origin:
         headers["origin"] = origin
-    url = f"/ws/transcribe?speaker_id={speaker}"
+    url = f"/ws/transcribe?x=1{f'&speaker_id={speaker}' if speaker else ''}"
     if stream_id:
         url += f"&stream_id={stream_id}"
     if token and header:
