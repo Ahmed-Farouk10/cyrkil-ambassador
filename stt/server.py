@@ -38,6 +38,8 @@ class ServerConfig:
     max_connections: int = 25
     max_per_client: int = 4
     idle_timeout_s: float = 30.0
+    max_frame_bytes: int = 1 << 20
+    max_backlog_s: float = 60.0
 
     @classmethod
     def from_env(cls) -> "ServerConfig":
@@ -54,6 +56,8 @@ class ServerConfig:
             max_connections=int(e("STT_MAX_CONNECTIONS", "25")),
             max_per_client=int(e("STT_MAX_PER_CLIENT", "4")),
             idle_timeout_s=float(e("STT_IDLE_TIMEOUT_S", "30")),
+            max_frame_bytes=int(e("STT_MAX_FRAME_BYTES", str(1 << 20))),
+            max_backlog_s=float(e("STT_MAX_BACKLOG_S", "60")),
         )
 
 
@@ -62,7 +66,7 @@ def uvicorn_kwargs(cfg: ServerConfig) -> dict:
     (e.g. behind a TLS-terminating proxy: STT_ALLOW_INSECURE=1)."""
     if bool(cfg.tls_cert) != bool(cfg.tls_key):
         raise RuntimeError("STT_TLS_CERT and STT_TLS_KEY must be set together")
-    kw: dict = {"host": cfg.host, "port": cfg.port}
+    kw: dict = {"host": cfg.host, "port": cfg.port, "ws_max_size": cfg.max_frame_bytes}
     if cfg.tls_cert:
         kw.update(ssl_certfile=cfg.tls_cert, ssl_keyfile=cfg.tls_key)
     elif cfg.host not in LOOPBACK and not cfg.allow_insecure:
@@ -199,20 +203,39 @@ async def transcribe(
 
 async def _serve(ws: WebSocket, intake: Intake, stream_id: str, speaker_id: str) -> None:
     # Read continuously into a lossless intake: chunks are stamped on receipt, so latency stays
-    # honest and backlog is measured even when the engine falls behind.
+    # honest and backlog is measured even when the engine falls behind. A stream that sends an
+    # oversized frame or lets the backlog run away is closed (1009) instead of growing memory.
+    cfg = get_cfg()
+
+    async def pump() -> None:
+        events = get_engine().stream_transcribe(aiter(intake), stream_id, speaker_id)
+        async with aclosing(events):  # a dropped client must also release the engine's stream
+            async for ev in events:
+                await ws.send_text(ev.model_dump_json())
+
+    pump_task = asyncio.create_task(pump())
+    violated = False
+
     async def reader() -> None:
+        nonlocal violated
         try:
             while True:
                 try:
-                    msg = await asyncio.wait_for(ws.receive(), get_cfg().idle_timeout_s)
+                    msg = await asyncio.wait_for(ws.receive(), cfg.idle_timeout_s)
                 except TimeoutError:
-                    log.warning(
-                        "stream %s idle for %ss: closing", stream_id, get_cfg().idle_timeout_s
-                    )
+                    log.warning("stream %s idle for %ss: closing", stream_id, cfg.idle_timeout_s)
                     break
                 if msg["type"] == "websocket.disconnect":
                     break
                 if msg.get("bytes"):
+                    if (
+                        len(msg["bytes"]) > cfg.max_frame_bytes
+                        or intake.backlog_s > cfg.max_backlog_s
+                    ):
+                        log.warning("stream %s exceeded its memory bounds: closing", stream_id)
+                        violated = True
+                        pump_task.cancel()  # works even if the engine is stalled
+                        break
                     pcm = np.frombuffer(msg["bytes"], np.int16).astype(np.float32) / 32768.0
                     intake.put(pcm)
                 elif msg.get("text") == "end":
@@ -222,15 +245,17 @@ async def _serve(ws: WebSocket, intake: Intake, stream_id: str, speaker_id: str)
 
     read_task = asyncio.create_task(reader())
     try:
-        events = get_engine().stream_transcribe(aiter(intake), stream_id, speaker_id)
-        async with aclosing(events):  # a dropped client must also release the engine's stream
-            async for ev in events:
-                await ws.send_text(ev.model_dump_json())
-        await ws.close()
+        await asyncio.wait({pump_task})
+        if violated:
+            await ws.close(code=1009)
+        elif not pump_task.cancelled():
+            pump_task.result()
+            await ws.close()
     except (WebSocketDisconnect, RuntimeError):
         pass  # client left mid-stream; its stream state is simply dropped
     finally:
         read_task.cancel()
+        pump_task.cancel()
 
 
 if __name__ == "__main__":
