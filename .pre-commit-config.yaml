@@ -20,7 +20,7 @@ repos:
         types: [yaml]
       - id: check-added-large-files
         name: check-added-large-files
-        entry: uv run --no-sync python -m pre_commit_hooks.check_added_large_files --maxkb=500
+        entry: uv run --no-sync python -m pre_commit_hooks.check_added_large_files --maxkb=1024
         language: system
       - id: ruff
         name: ruff

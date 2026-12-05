@@ -81,7 +81,10 @@ def packages() -> dict:
 
 def git_state(root: Path) -> dict:
     commit = _run("git", "-C", str(root), "rev-parse", "HEAD")
-    dirty = _run("git", "-C", str(root), "status", "--porcelain", "--", "stt", "eval", "capture")
+    dirty = _run(  # the evidence output itself must not count as a modification
+        "git", "-C", str(root), "status", "--porcelain", "--",
+        "stt", "eval", "capture", ":(exclude)eval/evidence/runs",
+    )  # fmt: skip
     return {"commit": commit, "dirty": bool(dirty)}
 
 
