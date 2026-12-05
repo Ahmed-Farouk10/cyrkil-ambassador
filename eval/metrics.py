@@ -23,6 +23,12 @@ def wer_counts(reference: str, hypothesis: str) -> tuple[int, int]:
     return word_edits(ref, hyp), len(ref)
 
 
+def cer_counts(reference: str, hypothesis: str) -> tuple[int, int]:
+    """(character edits, reference characters) after normalization; spaces count as characters."""
+    ref, hyp = normalize(reference), normalize(hypothesis)
+    return word_edits(list(ref), list(hyp)), len(ref)
+
+
 def wer(reference: str, hypothesis: str) -> float:
     edits, n = wer_counts(reference, hypothesis)
     return edits / n if n else float(edits > 0)

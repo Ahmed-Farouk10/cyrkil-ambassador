@@ -17,6 +17,8 @@ from huggingface_hub import hf_hub_download
 
 ROOT = Path(__file__).parent / "data" / "public"
 SR = 16_000
+# Pinned dataset commit: the same revision, seed and minutes always give the same manifest.
+FLEURS_REVISION = "70bb2e84b976b7e960aa89f1c648e09c59f894dd"
 
 # FLEURS config -> (manifest language, dialect label). FLEURS ar_eg is *read MSA* by Egyptian
 # speakers (Wikipedia sentences), not Egyptian dialect: label it honestly.
@@ -45,7 +47,9 @@ def fleurs(minutes: float, seed: int, configs: list[str]) -> Path:
     out = ROOT / "fleurs"
     lines = []
     for cfg in configs:
-        tsv = hf_hub_download("google/fleurs", f"data/{cfg}/test.tsv", repo_type="dataset")
+        tsv = hf_hub_download(
+            "google/fleurs", f"data/{cfg}/test.tsv", repo_type="dataset", revision=FLEURS_REVISION
+        )
         with open(tsv, encoding="utf-8", newline="") as f:
             rows = list(csv.reader(f, delimiter="\t", quoting=csv.QUOTE_NONE))
         picked = sample_fleurs_rows(rows, minutes, seed)
@@ -54,7 +58,10 @@ def fleurs(minutes: float, seed: int, configs: list[str]) -> Path:
         dest.mkdir(parents=True, exist_ok=True)
         if not all((dest / w).exists() for w in wanted):
             tar = hf_hub_download(
-                "google/fleurs", f"data/{cfg}/audio/test.tar.gz", repo_type="dataset"
+                "google/fleurs",
+                f"data/{cfg}/audio/test.tar.gz",
+                repo_type="dataset",
+                revision=FLEURS_REVISION,
             )
             with tarfile.open(tar) as t:
                 for m in t:
@@ -77,6 +84,16 @@ def fleurs(minutes: float, seed: int, configs: list[str]) -> Path:
         print(f"fleurs {cfg}: {len(picked)} clips, {secs / 60:.1f} min (seed {seed})")
     manifest = out / "manifest.jsonl"
     manifest.write_text("\n".join(lines) + "\n", "utf-8")
+    meta = {  # read by eval.evidence so every run records exactly what it was scored on
+        "dataset": "google/fleurs",
+        "revision": FLEURS_REVISION,
+        "split": "test",
+        "configs": configs,
+        "minutes_per_config": minutes,
+        "seed": seed,
+        "license": "CC-BY-4.0",
+    }
+    (out / "manifest.meta.json").write_text(json.dumps(meta, indent=1) + "\n", "utf-8")
     return manifest
 
 

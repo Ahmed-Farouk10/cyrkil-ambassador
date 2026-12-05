@@ -18,9 +18,12 @@ import json
 import time
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 from capture.audio import load_file, paced
+from eval.evidence.bundle import write_bundle
+from eval.evidence.collect import GpuSampler
 from eval.metrics import flicker_counts, p50_p95, wer_counts
 
 SYNTHETIC = "SYNTHETIC — NOT VALID"
@@ -161,9 +164,12 @@ def make_engine(name: str):
     raise SystemExit(f"unknown engine {name}")
 
 
-async def run(manifest: Path, engine_name: str, fast: bool, concurrency: int) -> list[FileResult]:
-    items = [json.loads(line) for line in manifest.read_text("utf-8").splitlines() if line.strip()]
-    engine = make_engine(engine_name)
+def read_manifest(manifest: Path) -> list[dict]:
+    return [json.loads(line) for line in manifest.read_text("utf-8").splitlines() if line.strip()]
+
+
+async def run(manifest: Path, engine, fast: bool, concurrency: int) -> list[FileResult]:
+    items = read_manifest(manifest)
     if hasattr(engine, "warmup"):
         await asyncio.to_thread(engine.warmup)
     gate = asyncio.Semaphore(concurrency)
@@ -189,11 +195,35 @@ def main() -> None:
     p.add_argument("--fast", action="store_true", help="no real-time pacing; WER only")
     p.add_argument("--concurrency", type=int, default=1, help="streams at once (2 = live load)")
     p.add_argument("--out", type=Path, help="write JSON results here")
+    p.add_argument(
+        "--evidence",
+        type=Path,
+        metavar="DIR",
+        help="write an evidence bundle here (see eval/evidence/bundle.py)",
+    )
     a = p.parse_args()
 
-    results = asyncio.run(run(a.manifest, a.engine, a.fast, a.concurrency))
+    engine = make_engine(a.engine)
+    started = datetime.now(UTC)
+    with GpuSampler() as gpu:
+        results = asyncio.run(run(a.manifest, engine, a.fast, a.concurrency))
+    finished = datetime.now(UTC)
     rows = summarize(results, timed=not a.fast)
     print(render(rows, a.engine, timed=not a.fast))
+    if a.evidence:
+        write_bundle(
+            a.evidence,
+            engine=engine,
+            manifest=a.manifest,
+            items=read_manifest(a.manifest),
+            results=results,
+            run_summary=rows,
+            args={"fast": a.fast, "concurrency": a.concurrency, "paced_realtime": not a.fast},
+            started=started,
+            finished=finished,
+            gpu=gpu.result(),
+        )
+        print(f"evidence: {a.evidence}")
     if a.out:
         a.out.parent.mkdir(parents=True, exist_ok=True)
         a.out.write_text(
