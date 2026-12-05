@@ -1,0 +1,204 @@
+"""Security tests for the STT WebSocket service (CYRKIL assessment W-SEC-01).
+
+The engine is faked: these tests exercise admission (auth, origin, TLS config), not speech.
+Server settings come from environment variables, the same way a deployment sets them.
+"""
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from stt import server
+from stt.events import StreamLagging
+
+SECRET = "test-secret-" + "x" * 32
+ORIGIN = "https://dashboard.example"
+
+
+class FakeEngine:
+    """Emits one event per audio chunk; records which stream ids it served and closed."""
+
+    name = "fake"
+
+    def __init__(self) -> None:
+        self.served: list[str] = []
+        self.closed: list[str] = []
+
+    def health(self) -> dict:
+        return {"engine": self.name, "model_loaded": True, "errors": 0, "lag_events": 0}
+
+    async def stream_transcribe(self, audio, stream_id, speaker_id):
+        self.served.append(stream_id)
+        try:
+            async for _ in audio:
+                yield StreamLagging(
+                    stream_id=stream_id,
+                    speaker_id=speaker_id,
+                    engine=self.name,
+                    lagging=False,
+                    backlog_s=0.0,
+                    high_water_s=3.0,
+                )
+        finally:
+            self.closed.append(stream_id)
+
+
+@pytest.fixture
+def make_client(monkeypatch):
+    """make_client(**env) -> TestClient wired to a fresh FakeEngine (client.engine)."""
+
+    def make(**env):
+        monkeypatch.setenv("STT_AUTH_SECRET", SECRET)
+        monkeypatch.setenv("STT_ALLOWED_ORIGINS", ORIGIN)
+        for key, value in env.items():
+            if value is None:
+                monkeypatch.delenv(key, raising=False)
+            else:
+                monkeypatch.setenv(key, str(value))
+        server.app.state.cfg = None  # re-read the environment
+        server.streams.clear()
+        engine = server.app.state.engine = FakeEngine()
+        client = TestClient(server.app)
+        client.engine = engine
+        return client
+
+    yield make
+    server.app.state.engine = None
+    server.app.state.cfg = None
+    server.streams.clear()
+
+
+def mint(client_id="alice", *, scope="stream", ttl_s=60, secret=SECRET) -> str:
+    from stt.auth import issue_token  # imported here so a missing module fails one test, not all
+
+    return issue_token(secret, client=client_id, scope=scope, ttl_s=ttl_s)
+
+
+def connect(client, token=None, *, origin=None, header=False, speaker="alice", stream_id=None):
+    headers = {}
+    if origin:
+        headers["origin"] = origin
+    url = f"/ws/transcribe?speaker_id={speaker}"
+    if stream_id:
+        url += f"&stream_id={stream_id}"
+    if token and header:
+        headers["authorization"] = f"Bearer {token}"
+    elif token:
+        url += f"&token={token}"
+    return client.websocket_connect(url, headers=headers)
+
+
+def pcm() -> bytes:
+    return np.zeros(320, np.int16).tobytes()
+
+
+def assert_rejected(client, token=None, **kw):
+    with pytest.raises(WebSocketDisconnect), connect(client, token, **kw):
+        pass
+    assert client.engine.served == [], "engine must never see a rejected connection"
+
+
+# --- W-SEC-01: authentication ------------------------------------------------------------
+
+
+def test_no_token_is_rejected(make_client):
+    # stream_id supplied so the pre-fix handler (which needed one) is actually reached
+    assert_rejected(make_client(), stream_id="s1")
+
+
+def test_garbage_token_is_rejected(make_client):
+    assert_rejected(make_client(), "not-a-token", stream_id="s1")
+
+
+def test_tampered_token_is_rejected(make_client):
+    token = mint()
+    head, body, sig = token.split(".")
+    forged = f"{head}.{body[:-2]}AA.{sig}"
+    assert_rejected(make_client(), forged)
+
+
+def test_token_signed_with_another_secret_is_rejected(make_client):
+    assert_rejected(make_client(), mint(secret="other-secret-" + "y" * 32))
+
+
+def test_expired_token_is_rejected(make_client):
+    assert_rejected(make_client(), mint(ttl_s=-1))
+
+
+def test_diagnostics_scope_cannot_open_a_stream(make_client):
+    assert_rejected(make_client(), mint(scope="diag"))
+
+
+def test_valid_token_is_accepted_via_query_and_header(make_client):
+    client = make_client()
+    for header in (False, True):
+        with connect(client, mint(), header=header) as ws:
+            ws.send_bytes(pcm())
+            ws.send_text("end")
+            assert ws.receive().get("text")
+
+
+def test_missing_secret_fails_closed(make_client):
+    client = make_client(STT_AUTH_SECRET=None)
+    assert_rejected(client, mint())
+
+
+def test_short_secret_is_refused_at_issue_time():
+    from stt.auth import AuthError, issue_token
+
+    with pytest.raises(AuthError):
+        issue_token("short", client="alice")
+
+
+# --- W-SEC-01: origin allow-list -----------------------------------------------------------
+
+
+def test_wrong_origin_is_rejected_even_with_a_valid_token(make_client):
+    assert_rejected(make_client(), mint(), origin="https://evil.example")
+
+
+def test_allowed_origin_is_accepted(make_client):
+    client = make_client()
+    with connect(client, mint(), origin=ORIGIN) as ws:
+        ws.send_text("end")
+
+
+def test_empty_allow_list_rejects_every_browser_origin(make_client):
+    client = make_client(STT_ALLOWED_ORIGINS="")
+    assert_rejected(client, mint(), origin=ORIGIN)
+
+
+# --- W-SEC-01: TLS-ready configuration -------------------------------------------------------
+
+
+def test_plaintext_on_a_public_interface_is_refused(monkeypatch):
+    from stt.server import ServerConfig, uvicorn_kwargs
+
+    monkeypatch.setenv("STT_AUTH_SECRET", SECRET)
+    monkeypatch.setenv("STT_HOST", "0.0.0.0")  # noqa: S104
+    monkeypatch.delenv("STT_TLS_CERT", raising=False)
+    monkeypatch.delenv("STT_TLS_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="TLS"):
+        uvicorn_kwargs(ServerConfig.from_env())
+
+
+def test_tls_files_are_passed_to_uvicorn(monkeypatch):
+    from stt.server import ServerConfig, uvicorn_kwargs
+
+    monkeypatch.setenv("STT_AUTH_SECRET", SECRET)
+    monkeypatch.setenv("STT_HOST", "0.0.0.0")  # noqa: S104
+    monkeypatch.setenv("STT_TLS_CERT", "/certs/fullchain.pem")
+    monkeypatch.setenv("STT_TLS_KEY", "/certs/privkey.pem")
+    kw = uvicorn_kwargs(ServerConfig.from_env())
+    assert (kw["ssl_certfile"], kw["ssl_keyfile"]) == ("/certs/fullchain.pem", "/certs/privkey.pem")
+
+
+def test_loopback_without_tls_is_allowed(monkeypatch):
+    from stt.server import ServerConfig, uvicorn_kwargs
+
+    monkeypatch.setenv("STT_AUTH_SECRET", SECRET)
+    monkeypatch.setenv("STT_HOST", "127.0.0.1")
+    monkeypatch.delenv("STT_TLS_CERT", raising=False)
+    monkeypatch.delenv("STT_TLS_KEY", raising=False)
+    assert "ssl_certfile" not in uvicorn_kwargs(ServerConfig.from_env())
