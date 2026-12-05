@@ -202,3 +202,51 @@ def test_loopback_without_tls_is_allowed(monkeypatch):
     monkeypatch.delenv("STT_TLS_CERT", raising=False)
     monkeypatch.delenv("STT_TLS_KEY", raising=False)
     assert "ssl_certfile" not in uvicorn_kwargs(ServerConfig.from_env())
+
+
+# --- W-ISO-02: stream ids are server-issued and unique -----------------------------------------
+
+
+def test_second_connection_claiming_an_active_stream_is_rejected(make_client):
+    client = make_client()
+    token = mint()
+    with connect(client, token) as first:
+        first.send_bytes(pcm())
+        assert first.receive().get("text")
+        with pytest.raises(WebSocketDisconnect), connect(client, token):
+            pass
+        # the first stream is untouched: still registered, still served
+        first.send_bytes(pcm())
+        assert first.receive().get("text")
+        assert len(client.engine.served) == 1
+        assert len(server.streams) == 1
+        first.send_text("end")
+
+
+def test_client_cannot_pick_its_own_stream_id(make_client):
+    client = make_client()
+    assert_rejected(client, mint(), stream_id="meetingA")
+
+
+def test_stream_id_is_free_again_after_disconnect(make_client):
+    client = make_client()
+    token = mint()
+    for _ in range(2):  # reconnect within the token's lifetime is allowed once the first is gone
+        with connect(client, token) as ws:
+            ws.send_text("end")
+            while ws.receive().get("text"):
+                pass
+    assert len(client.engine.served) == 2
+    assert server.streams == {}
+
+
+def test_stream_ids_are_server_issued_and_unique(make_client):
+    from stt.auth import verify_token
+
+    client = make_client()
+    tokens = [mint(f"c{i}") for i in range(5)]
+    sids = {verify_token(SECRET, t, "stream").stream_id for t in tokens}
+    assert len(sids) == 5
+    with connect(client, tokens[0]) as ws:
+        ws.send_text("end")
+    assert client.engine.served == [verify_token(SECRET, tokens[0], "stream").stream_id]
