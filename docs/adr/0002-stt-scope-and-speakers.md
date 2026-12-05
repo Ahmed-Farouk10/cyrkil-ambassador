@@ -24,6 +24,6 @@ The full multi-engine STT design covers Whisper + Voxtral, adaptive routing (Tho
 5. **Speaker embeddings, if ever used, live only within one meeting** and are deleted at its end. Recognizing people across meetings is out of scope until there is opt-in consent and DPO approval.
 
 ## Consequences
-- The STT service is one WebSocket per track: `stream_id`, `speaker_id`, int16 PCM in, typed events out (`stt/events.py`, schema v1).
+- The STT service is one WebSocket per track: a signed token (carrying the server-issued `stream_id`), `speaker_id`, int16 PCM in, typed events out (`stt/events.py`, schema v1).
 - Latency is anchored on audio *arrival* time, stamped on receipt, so a busy engine can't hide its own lag.
 - Redis Streams and event sourcing wait until something consumes the events (Phase 1).

@@ -1,13 +1,15 @@
 """CLI: stream a file or a microphone to the STT service and print events.
 
-uv run python -m stt.client --file talk.wav --stream-id meetingA
-uv run python -m stt.client --device 1 --stream-id meetingB
+export STT_TOKEN=$(STT_AUTH_SECRET=... python -m stt.auth issue --client alice)
+uv run python -m stt.client --file talk.wav --speaker-id alice
+uv run python -m stt.client --device 1
 uv run python -m stt.client --list-devices
 """
 
 import argparse
 import asyncio
 import json
+import os
 from urllib.parse import urlencode
 
 import numpy as np
@@ -16,8 +18,9 @@ import websockets
 from capture.audio import load_file, microphone, paced
 
 
-async def run(url: str, source, show_partials: bool) -> None:
-    async with websockets.connect(url, max_size=None) as ws:
+async def run(url: str, token: str, source, show_partials: bool) -> None:
+    headers = {"Authorization": f"Bearer {token}"}
+    async with websockets.connect(url, max_size=None, additional_headers=headers) as ws:
 
         async def send():
             async for chunk in source:
@@ -41,7 +44,7 @@ async def run(url: str, source, show_partials: bool) -> None:
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--url", default="ws://127.0.0.1:8010/ws/transcribe")
-    p.add_argument("--stream-id", default="s1")
+    p.add_argument("--token", default=os.environ.get("STT_TOKEN"), help="default: $STT_TOKEN")
     p.add_argument("--speaker-id")
     src = p.add_mutually_exclusive_group(required=True)
     src.add_argument("--file")
@@ -50,6 +53,8 @@ def main() -> None:
     p.add_argument("--partials", action="store_true", help="also print LocalAgreement partials")
     a = p.parse_args()
 
+    if not a.list_devices and not a.token:
+        p.error("a token is required: --token or $STT_TOKEN (see python -m stt.auth)")
     if a.list_devices:
         import sounddevice as sd
 
@@ -59,12 +64,8 @@ def main() -> None:
         source = paced(load_file(a.file))
     else:
         source = microphone(int(a.device) if a.device.isdigit() else a.device)
-    url = (
-        a.url
-        + "?"
-        + urlencode({"stream_id": a.stream_id, "speaker_id": a.speaker_id or a.stream_id})
-    )
-    asyncio.run(run(url, source, a.partials))
+    url = a.url + ("?" + urlencode({"speaker_id": a.speaker_id}) if a.speaker_id else "")
+    asyncio.run(run(url, a.token, source, a.partials))
 
 
 if __name__ == "__main__":

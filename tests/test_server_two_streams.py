@@ -7,9 +7,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from stt import server
+from stt.auth import issue_token, verify_token
 from stt.engines import whisper
 from stt.engines.whisper import Hypothesis, WhisperEngine
 from stt.segmenter import SegmenterConfig
+
+SECRET = "test-secret-" + "x" * 32
 
 
 class EnergyVAD:  # speech = loud frame; deterministic stand-in for Silero
@@ -25,6 +28,8 @@ async def _inline(
 
 @pytest.fixture
 def client(monkeypatch):
+    monkeypatch.setenv("STT_AUTH_SECRET", SECRET)
+    server.app.state.cfg = None
     monkeypatch.setattr(whisper, "StreamingVAD", EnergyVAD)
     monkeypatch.setattr(whisper.asyncio, "to_thread", _inline)
     lang = {}
@@ -41,6 +46,7 @@ def client(monkeypatch):
     )
     yield TestClient(server.app)
     server.app.state.engine = None
+    server.app.state.cfg = None
 
 
 def utterance(freq):
@@ -51,9 +57,12 @@ def utterance(freq):
 
 
 def test_two_streams_are_independent_and_concurrent(client):
+    tok_a = issue_token(SECRET, client="alice")
+    tok_b = issue_token(SECRET, client="bob")
+    sid = {n: verify_token(SECRET, t, "stream").stream_id for n, t in (("A", tok_a), ("B", tok_b))}
     with (
-        client.websocket_connect("/ws/transcribe?stream_id=A&speaker_id=alice") as a,
-        client.websocket_connect("/ws/transcribe?stream_id=B&speaker_id=bob") as b,
+        client.websocket_connect(f"/ws/transcribe?speaker_id=alice&token={tok_a}") as a,
+        client.websocket_connect(f"/ws/transcribe?speaker_id=bob&token={tok_b}") as b,
     ):
         pa, pb = utterance(200), utterance(440)
         for i in range(0, len(pa), 320):  # interleave 20 ms chunks across both streams
@@ -72,7 +81,7 @@ def test_two_streams_are_independent_and_concurrent(client):
         committed = [e for e in events[name] if e["type"] == "segment_committed"]
         assert len(committed) == 1
         c = committed[0]
-        assert (c["stream_id"], c["speaker_id"], c["text"]) == (name, speaker, text)
+        assert (c["stream_id"], c["speaker_id"], c["text"]) == (sid[name], speaker, text)
         assert c["latency_ms"] is not None and c["latency_ms"] >= 0
         assert c["start_s"] == pytest.approx(0.5 - 0.1, abs=0.04)  # onset minus speech pad
         assert any(e["type"] == "segment_partial" for e in events[name])

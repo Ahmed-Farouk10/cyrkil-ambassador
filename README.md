@@ -93,9 +93,11 @@ uv run python -m pytest -q                 # 42 tests, no GPU needed
 **Talk to it** (one WebSocket = one participant track; run two clients for two meetings):
 
 ```bash
+export STT_AUTH_SECRET=$(python -c "import secrets; print(secrets.token_urlsafe(48))")
 uv run python -m stt.server                                    # ws://127.0.0.1:8010/ws/transcribe
-uv run python -m stt.client --device 1 --stream-id me --partials   # your microphone
-uv run python -m stt.client --file talk.wav --stream-id meetingB   # a recording, paced in real time
+export STT_TOKEN=$(uv run python -m stt.auth issue --client me)    # signed, 5 min, one stream id
+uv run python -m stt.client --device 1 --partials                  # your microphone
+uv run python -m stt.client --file talk.wav --speaker-id meetingB  # a recording, paced in real time
 ```
 
 **Run the bake-off:**
