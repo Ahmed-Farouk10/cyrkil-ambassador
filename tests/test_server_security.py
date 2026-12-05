@@ -320,3 +320,48 @@ def test_abrupt_disconnect_releases_engine_and_registry(make_client):
     # left without sending "end"
     assert server.streams == {}
     assert len(client.engine.closed) == 1
+
+
+# --- W-SEC-02/03: public /health is minimal; diagnostics need a token ---------------------------
+
+
+def test_public_health_returns_only_status_even_with_a_live_stream(make_client):
+    client = make_client()
+    with connect(client, mint()) as ws:
+        ws.send_bytes(pcm())
+        assert ws.receive().get("text")
+        assert client.get("/health").json() == {"status": "ok"}
+        ws.send_text("end")
+
+
+def test_diagnostics_require_a_diag_token(make_client):
+    client = make_client()
+    assert client.get("/internal/diagnostics").status_code == 401
+    wrong_scope = mint(scope="stream")
+    assert client.get("/internal/diagnostics", headers=bearer(wrong_scope)).status_code == 401
+    forged = mint(scope="diag", secret="other-secret-" + "y" * 32)
+    assert client.get("/internal/diagnostics", headers=bearer(forged)).status_code == 401
+    expired = mint(scope="diag", ttl_s=-1)
+    assert client.get("/internal/diagnostics", headers=bearer(expired)).status_code == 401
+
+
+def test_diagnostics_show_engine_and_streams_to_an_operator(make_client):
+    from stt.auth import verify_token
+
+    client = make_client()
+    stream = mint()
+    sid = verify_token(SECRET, stream, "stream").stream_id
+    with connect(client, stream) as ws:
+        ws.send_bytes(pcm())
+        assert ws.receive().get("text")
+        r = client.get("/internal/diagnostics", headers=bearer(mint("ops", scope="diag")))
+        assert r.status_code == 200
+        body = r.json()
+        assert body["engine"] == "fake"
+        assert set(body["streams"]) == {sid}
+        assert {"backlog_s", "max_backlog_s"} <= set(body["streams"][sid])
+        ws.send_text("end")
+
+
+def bearer(token):
+    return {"authorization": f"Bearer {token}"}
