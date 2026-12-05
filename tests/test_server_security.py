@@ -4,6 +4,7 @@ The engine is faked: these tests exercise admission (auth, origin, TLS config), 
 Server settings come from environment variables, the same way a deployment sets them.
 """
 
+import asyncio
 import contextlib
 import time
 
@@ -384,3 +385,55 @@ def test_speaker_identity_in_events_is_the_tokens_client(make_client):
         event = json.loads(ws.receive()["text"])
         ws.send_text("end")
     assert event["speaker_id"] == "alice"
+
+
+# --- W-DOS-01 follow-up: memory bounds (one huge frame, or audio faster than it is consumed) ----
+
+
+class StalledEngine(FakeEngine):
+    """Never reads its audio, like a GPU that has fallen far behind."""
+
+    async def stream_transcribe(self, audio, stream_id, speaker_id):
+        self.served.append(stream_id)
+        try:
+            await asyncio.sleep(30)
+            yield  # pragma: no cover - makes this an async generator
+        finally:
+            self.closed.append(stream_id)
+
+
+def test_memory_bound_defaults(monkeypatch):
+    from stt.server import ServerConfig
+
+    for var in ("STT_MAX_FRAME_BYTES", "STT_MAX_BACKLOG_S"):
+        monkeypatch.delenv(var, raising=False)
+    cfg = ServerConfig.from_env()
+    assert (cfg.max_frame_bytes, cfg.max_backlog_s) == (1 << 20, 60.0)
+
+
+def test_listener_limits_websocket_frames_at_the_protocol_level(monkeypatch):
+    from stt.server import ServerConfig, uvicorn_kwargs
+
+    monkeypatch.setenv("STT_AUTH_SECRET", SECRET)
+    monkeypatch.setenv("STT_MAX_FRAME_BYTES", "4096")
+    assert uvicorn_kwargs(ServerConfig.from_env())["ws_max_size"] == 4096
+
+
+def test_oversized_frame_closes_the_stream_and_frees_state(make_client):
+    client = make_client(STT_MAX_FRAME_BYTES=1000)
+    with connect(client, mint()) as ws:
+        ws.send_bytes(b"\0" * 2000)
+        time.sleep(0.5)
+        assert server.streams == {}
+    assert len(client.engine.closed) == 1
+
+
+def test_runaway_backlog_closes_the_stream_even_if_the_engine_is_stalled(make_client):
+    client = make_client(STT_MAX_BACKLOG_S=1)
+    client.engine = server.app.state.engine = StalledEngine()
+    with connect(client, mint()) as ws:
+        for _ in range(300):  # 6 s of audio into a 1 s cap, engine reading nothing
+            ws.send_bytes(pcm())
+        time.sleep(0.5)
+        assert server.streams == {}
+    assert len(client.engine.closed) == 1
