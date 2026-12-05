@@ -365,3 +365,22 @@ def test_diagnostics_show_engine_and_streams_to_an_operator(make_client):
 
 def bearer(token):
     return {"authorization": f"Bearer {token}"}
+
+
+# --- Identity binding: who a stream belongs to comes from the token, never from the client -----
+
+
+def test_client_cannot_claim_another_speakers_identity(make_client):
+    client = make_client()
+    assert_rejected(client, mint("alice"), speaker="bob")
+
+
+def test_speaker_identity_in_events_is_the_tokens_client(make_client):
+    import json
+
+    client = make_client()
+    with client.websocket_connect(f"/ws/transcribe?token={mint('alice')}") as ws:  # no speaker_id
+        ws.send_bytes(pcm())
+        event = json.loads(ws.receive()["text"])
+        ws.send_text("end")
+    assert event["speaker_id"] == "alice"
