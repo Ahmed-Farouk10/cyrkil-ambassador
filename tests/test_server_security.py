@@ -4,6 +4,9 @@ The engine is faked: these tests exercise admission (auth, origin, TLS config), 
 Server settings come from environment variables, the same way a deployment sets them.
 """
 
+import contextlib
+import time
+
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
@@ -250,3 +253,70 @@ def test_stream_ids_are_server_issued_and_unique(make_client):
     with connect(client, tokens[0]) as ws:
         ws.send_text("end")
     assert client.engine.served == [verify_token(SECRET, tokens[0], "stream").stream_id]
+
+
+# --- W-DOS-01: connection caps, idle timeout, clean-up ---------------------------------------
+
+
+def test_default_limits(monkeypatch):
+    from stt.server import ServerConfig
+
+    for var in ("STT_MAX_CONNECTIONS", "STT_MAX_PER_CLIENT", "STT_IDLE_TIMEOUT_S"):
+        monkeypatch.delenv(var, raising=False)
+    cfg = ServerConfig.from_env()
+    assert (cfg.max_connections, cfg.max_per_client, cfg.idle_timeout_s) == (25, 4, 30.0)
+
+
+def test_connection_26_is_rejected_at_a_cap_of_25_and_state_is_freed(make_client):
+    client = make_client(STT_MAX_CONNECTIONS=25, STT_MAX_PER_CLIENT=25)
+    with contextlib.ExitStack() as stack:
+        for i in range(25):
+            stack.enter_context(connect(client, mint(f"client{i}")))
+        assert len(server.streams) == 25
+        with pytest.raises(WebSocketDisconnect), connect(client, mint("client26")):
+            pass
+        assert len(client.engine.served) == 25, "the rejected connection must not reach the engine"
+    # all 25 disconnected: every slot and every engine stream is released
+    assert server.streams == {}
+    assert sorted(client.engine.closed) == sorted(client.engine.served)
+    with contextlib.ExitStack() as stack:
+        for i in range(25):
+            stack.enter_context(connect(client, mint(f"again{i}")))
+
+
+def test_per_client_cap_does_not_starve_other_clients(make_client):
+    client = make_client(STT_MAX_CONNECTIONS=25, STT_MAX_PER_CLIENT=2)
+    with contextlib.ExitStack() as stack:
+        for _ in range(2):
+            stack.enter_context(connect(client, mint("alice")))
+        with pytest.raises(WebSocketDisconnect), connect(client, mint("alice")):
+            pass
+        stack.enter_context(connect(client, mint("bob")))
+
+
+def test_idle_connection_is_dropped_and_its_state_freed(make_client):
+    client = make_client(STT_IDLE_TIMEOUT_S=0.3)
+    with connect(client, mint()):
+        time.sleep(1.0)  # never sends anything
+        assert server.streams == {}
+    assert len(client.engine.closed) == 1
+
+
+def test_active_connection_is_not_dropped_by_the_idle_timeout(make_client):
+    client = make_client(STT_IDLE_TIMEOUT_S=0.5)
+    with connect(client, mint()) as ws:
+        for _ in range(8):
+            ws.send_bytes(pcm())
+            time.sleep(0.1)
+        assert len(server.streams) == 1
+        ws.send_text("end")
+
+
+def test_abrupt_disconnect_releases_engine_and_registry(make_client):
+    client = make_client()
+    with connect(client, mint()) as ws:
+        ws.send_bytes(pcm())
+        assert ws.receive().get("text")
+    # left without sending "end"
+    assert server.streams == {}
+    assert len(client.engine.closed) == 1
